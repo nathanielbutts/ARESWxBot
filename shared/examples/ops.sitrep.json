@@ -1,0 +1,35 @@
+{
+  "schema_version": "1.0.0",
+  "event_id": "00000000-0000-0000-0000-000000000005",
+  "event_type": "ops.sitrep",
+  "occurred_at": "2026-12-16T19:00:00Z",
+  "recorded_at": "2026-12-16T19:00:00Z",
+  "source": {
+    "bot": "ARESSemcommBot",
+    "instance_id": "demo-01",
+    "origin": "synthetic-fixture"
+  },
+  "area": {
+    "area_id": "us-ky-warren",
+    "label": "Warren County, Kentucky",
+    "county_fips": [
+      "21227"
+    ],
+    "location_basis": "unknown"
+  },
+  "verification": "unverified",
+  "visibility": "internal",
+  "is_exercise": true,
+  "confidence": null,
+  "payload": {
+    "incident_id": "EX-001",
+    "period_start": "2026-12-16T19:00:00Z",
+    "period_end": "2026-12-16T20:00:00Z",
+    "summary": "EXERCISE: simulated warning and unverified road report.",
+    "evidence_ids": [
+      "00000000-0000-0000-0000-000000000001",
+      "00000000-0000-0000-0000-000000000002"
+    ],
+    "approval": "draft"
+  }
+}

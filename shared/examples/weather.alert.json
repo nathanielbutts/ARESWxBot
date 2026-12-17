@@ -1,0 +1,33 @@
+{
+  "schema_version": "1.0.0",
+  "event_id": "00000000-0000-0000-0000-000000000001",
+  "event_type": "weather.alert",
+  "occurred_at": "2026-12-16T19:00:00Z",
+  "recorded_at": "2026-12-16T19:00:00Z",
+  "source": {
+    "bot": "ARESWxBot",
+    "instance_id": "demo-01",
+    "origin": "synthetic-fixture"
+  },
+  "area": {
+    "area_id": "us-ky-warren",
+    "label": "Warren County, Kentucky",
+    "county_fips": [
+      "21227"
+    ],
+    "location_basis": "official"
+  },
+  "verification": "unverified",
+  "visibility": "internal",
+  "is_exercise": true,
+  "confidence": null,
+  "payload": {
+    "provider_alert_id": "EXERCISE-001",
+    "event": "Severe Thunderstorm Warning",
+    "status": "exercise",
+    "action": "issue",
+    "severity": "Severe",
+    "official_text": "EXERCISE ONLY — simulated warning for testing.",
+    "expires_at": "2026-12-16T20:00:00Z"
+  }
+}

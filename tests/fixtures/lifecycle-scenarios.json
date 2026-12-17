@@ -1,0 +1,37 @@
+{
+  "description": "Synthetic exercise scenarios. Each starts with empty state and an independent UTC clock.",
+  "area_id": "us-ky-warren",
+  "stale_after_seconds": 300,
+  "is_exercise": true,
+  "scenarios": [
+    {
+      "id": "cancel-and-late-update",
+      "steps": [
+        {"at": "2026-12-16T19:00:00Z", "input": "issue A1", "expected": "A1 is active"},
+        {"at": "2026-12-16T19:01:00Z", "input": "update A2 referencing A1", "expected": "A2 is active and supersedes A1"},
+        {"at": "2026-12-16T19:02:00Z", "input": "replay identical A2", "expected": "A2 remains active with the same event ID and no new event"},
+        {"at": "2026-12-16T19:04:00Z", "input": "cancel A4 referencing A2 and A3", "expected": "Alert is canceled and the missing A3 reference is retained"},
+        {"at": "2026-12-16T19:05:00Z", "input": "deliver A3 sent at 19:03Z", "expected": "A3 is recorded once and the reference resolves. The alert stays canceled"}
+      ]
+    },
+    {
+      "id": "expiry-during-outage",
+      "steps": [
+        {"at": "2026-12-16T19:00:00Z", "input": "successful poll with issue B1 expiring at 19:06Z", "expected": "B1 is active and last success is 19:00Z"},
+        {"at": "2026-12-16T19:01:00Z", "input": "timeout", "expected": "Health is degraded. B1 remains active and last success is 19:00Z"},
+        {"at": "2026-12-16T19:04:00Z", "input": "successful empty active snapshot", "expected": "Last success advances. B1 remains active without an explicit cancel"},
+        {"at": "2026-12-16T19:06:00Z", "input": "clock tick while source is unreachable", "expected": "B1 expires once. The failed source produces no all-clear"},
+        {"at": "2026-12-16T19:09:00Z", "input": "failed poll at staleness threshold", "expected": "Feed is stale with last success at 19:04Z"},
+        {"at": "2026-12-16T19:10:00Z", "input": "restart offline then replay B1", "expected": "B1 remains expired with one expiry transition and a stale feed"},
+        {"at": "2026-12-16T19:11:00Z", "input": "successful reconciliation", "expected": "Feed returns to ok and B1 remains expired"}
+      ]
+    },
+    {
+      "id": "exercise-and-unknown-status",
+      "steps": [
+        {"at": "2026-12-16T19:00:00Z", "input": "test alert lacking a polygon with a matching county code", "expected": "Alert is present in exercise results with no live action"},
+        {"at": "2026-12-16T19:01:00Z", "input": "alert with unknown provider status", "expected": "Alert is retained for review with no live action"}
+      ]
+    }
+  ]
+}

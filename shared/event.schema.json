@@ -1,0 +1,643 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.invalid/ares-bots/event/1.0.0/schema.json",
+  "title": "ARES Bot event envelope v1.0.0",
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "const": "1.0.0"
+    },
+    "event_id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "event_type": {
+      "enum": [
+        "weather.alert",
+        "weather.observation",
+        "radio.transmission",
+        "ops.incident",
+        "ops.sitrep",
+        "system.health"
+      ]
+    },
+    "occurred_at": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "Z$"
+    },
+    "recorded_at": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "Z$"
+    },
+    "source": {
+      "type": "object",
+      "properties": {
+        "bot": {
+          "enum": [
+            "ARESWxBot",
+            "ARESRadioBot",
+            "ARESSemcommBot"
+          ]
+        },
+        "instance_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "origin": {
+          "type": "string",
+          "minLength": 1
+        },
+        "origin_id": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "bot",
+        "instance_id",
+        "origin"
+      ],
+      "additionalProperties": false
+    },
+    "area": {
+      "type": "object",
+      "properties": {
+        "area_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1
+        },
+        "county_fips": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[0-9]{5}$"
+          },
+          "uniqueItems": true
+        },
+        "geometry": {
+          "type": "object",
+          "description": "GeoJSON geometry; semantic validation is separate."
+        },
+        "location_basis": {
+          "enum": [
+            "official",
+            "receiver",
+            "reported",
+            "operator",
+            "unknown"
+          ]
+        }
+      },
+      "required": [
+        "area_id",
+        "location_basis"
+      ],
+      "additionalProperties": false
+    },
+    "verification": {
+      "enum": [
+        "official_source",
+        "unverified",
+        "operator_verified",
+        "rejected"
+      ]
+    },
+    "visibility": {
+      "enum": [
+        "internal",
+        "restricted",
+        "public_approved"
+      ]
+    },
+    "is_exercise": {
+      "type": "boolean"
+    },
+    "confidence": {
+      "type": [
+        "number",
+        "null"
+      ],
+      "minimum": 0,
+      "maximum": 1
+    },
+    "supersedes": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "payload": {
+      "type": "object"
+    }
+  },
+  "required": [
+    "schema_version",
+    "event_id",
+    "event_type",
+    "occurred_at",
+    "recorded_at",
+    "source",
+    "area",
+    "verification",
+    "visibility",
+    "is_exercise",
+    "payload"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "weather.alert": {
+      "type": "object",
+      "properties": {
+        "provider_alert_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "event": {
+          "type": "string",
+          "minLength": 1
+        },
+        "status": {
+          "enum": [
+            "actual",
+            "exercise",
+            "test",
+            "unknown"
+          ]
+        },
+        "action": {
+          "enum": [
+            "issue",
+            "update",
+            "cancel",
+            "expire"
+          ]
+        },
+        "severity": {
+          "type": "string",
+          "minLength": 1
+        },
+        "urgency": {
+          "type": "string",
+          "minLength": 1
+        },
+        "certainty": {
+          "type": "string",
+          "minLength": 1
+        },
+        "effective_at": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "Z$"
+        },
+        "expires_at": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "Z$"
+        },
+        "official_text": {
+          "type": "string",
+          "minLength": 1
+        },
+        "official_url": {
+          "type": "string",
+          "format": "uri"
+        },
+        "references": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "required": [
+        "provider_alert_id",
+        "event",
+        "status",
+        "action",
+        "official_text"
+      ],
+      "additionalProperties": false
+    },
+    "weather.observation": {
+      "type": "object",
+      "properties": {
+        "station_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "metric": {
+          "type": "string",
+          "minLength": 1
+        },
+        "value": {
+          "type": "number"
+        },
+        "unit": {
+          "type": "string",
+          "minLength": 1
+        },
+        "observed_at": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "Z$"
+        }
+      },
+      "required": [
+        "station_id",
+        "metric",
+        "value",
+        "unit",
+        "observed_at"
+      ],
+      "additionalProperties": false
+    },
+    "radio.transmission": {
+      "type": "object",
+      "properties": {
+        "frequency_hz": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "mode": {
+          "enum": [
+            "FM",
+            "USB",
+            "LSB",
+            "CW",
+            "AM",
+            "AX25",
+            "APRS",
+            "JS8",
+            "OTHER"
+          ]
+        },
+        "receiver_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "started_at": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "Z$"
+        },
+        "ended_at": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "Z$"
+        },
+        "raw_text": {
+          "type": "string"
+        },
+        "callsigns": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "audio_ref": {
+          "type": "string",
+          "minLength": 1
+        },
+        "signal_dbfs": {
+          "type": "number",
+          "maximum": 0
+        },
+        "decoder": {
+          "type": "string",
+          "minLength": 1
+        },
+        "decode_status": {
+          "enum": [
+            "pending",
+            "decoded",
+            "failed",
+            "activity_only"
+          ]
+        }
+      },
+      "required": [
+        "frequency_hz",
+        "mode",
+        "receiver_id",
+        "started_at",
+        "ended_at",
+        "decode_status"
+      ],
+      "additionalProperties": false
+    },
+    "ops.incident": {
+      "type": "object",
+      "properties": {
+        "incident_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "status": {
+          "enum": [
+            "open",
+            "monitoring",
+            "resolved"
+          ]
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1
+        },
+        "evidence_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "minItems": 1
+        }
+      },
+      "required": [
+        "incident_id",
+        "status",
+        "title",
+        "description",
+        "evidence_ids"
+      ],
+      "additionalProperties": false
+    },
+    "ops.sitrep": {
+      "type": "object",
+      "properties": {
+        "incident_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "period_start": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "Z$"
+        },
+        "period_end": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "Z$"
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 1
+        },
+        "evidence_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "minItems": 1
+        },
+        "approval": {
+          "enum": [
+            "draft",
+            "approved"
+          ]
+        },
+        "approved_by": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "incident_id",
+        "period_start",
+        "period_end",
+        "summary",
+        "evidence_ids",
+        "approval"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "approval": {
+                "const": "approved"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "approved_by"
+            ]
+          }
+        }
+      ]
+    },
+    "system.health": {
+      "type": "object",
+      "properties": {
+        "component": {
+          "type": "string",
+          "minLength": 1
+        },
+        "state": {
+          "enum": [
+            "ok",
+            "degraded",
+            "offline",
+            "recovering"
+          ]
+        },
+        "detail": {
+          "type": "string",
+          "minLength": 1
+        },
+        "last_success_at": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "Z$"
+        },
+        "queue_depth": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "component",
+        "state",
+        "detail"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "event_type": {
+            "const": "weather.alert"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "#/$defs/weather.alert"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event_type": {
+            "const": "weather.observation"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "#/$defs/weather.observation"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event_type": {
+            "const": "radio.transmission"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "#/$defs/radio.transmission"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event_type": {
+            "const": "ops.incident"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "#/$defs/ops.incident"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event_type": {
+            "const": "ops.sitrep"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "#/$defs/ops.sitrep"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event_type": {
+            "const": "system.health"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "#/$defs/system.health"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event_type": {
+            "enum": [
+              "weather.alert",
+              "weather.observation"
+            ]
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "source": {
+            "properties": {
+              "bot": {
+                "const": "ARESWxBot"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event_type": {
+            "enum": [
+              "radio.transmission"
+            ]
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "source": {
+            "properties": {
+              "bot": {
+                "const": "ARESRadioBot"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event_type": {
+            "enum": [
+              "ops.incident",
+              "ops.sitrep"
+            ]
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "source": {
+            "properties": {
+              "bot": {
+                "const": "ARESSemcommBot"
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
+}

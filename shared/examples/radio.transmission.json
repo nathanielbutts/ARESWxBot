@@ -1,0 +1,34 @@
+{
+  "schema_version": "1.0.0",
+  "event_id": "00000000-0000-0000-0000-000000000002",
+  "event_type": "radio.transmission",
+  "occurred_at": "2026-12-16T19:00:00Z",
+  "recorded_at": "2026-12-16T19:00:00Z",
+  "source": {
+    "bot": "ARESRadioBot",
+    "instance_id": "demo-01",
+    "origin": "synthetic-fixture"
+  },
+  "area": {
+    "area_id": "us-ky-warren",
+    "label": "Warren County, Kentucky",
+    "county_fips": [
+      "21227"
+    ],
+    "location_basis": "receiver"
+  },
+  "verification": "unverified",
+  "visibility": "internal",
+  "is_exercise": true,
+  "confidence": null,
+  "payload": {
+    "frequency_hz": 444100000,
+    "mode": "FM",
+    "receiver_id": "demo-rx",
+    "started_at": "2026-12-16T19:00:00Z",
+    "ended_at": "2026-12-16T19:00:10Z",
+    "raw_text": "EXERCISE: simulated report of water on a road.",
+    "decode_status": "decoded",
+    "decoder": "fixture"
+  }
+}
