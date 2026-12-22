@@ -1,0 +1,12 @@
+diff --git a/README.md b/README.md
+--- a/README.md
++++ b/README.md
+@@ -49,7 +49,7 @@
+ Use the same virtual environment as the offline exercise. Copy the example to the Git-ignored local configuration file. If `config.local.yaml` already exists, edit it directly.
+ 
+ ```bash
+-cp -n config.example.yaml config.local.yaml
++cp --update=none config.example.yaml config.local.yaml
+ ```
+ 
+ Set `runtime.exercise_mode` to `false` and `weather.live_fetch_enabled` to `true`. Set `weather.contact_user_agent` to your application name and a real contact email or HTTPS URL you are comfortable sending to NWS. The default Warren County profile queries county UGC `KYC227` and public forecast UGC `KYZ071`. The first poll reads the active feed and the previous 24 hours of matching products. [NWS API documentation](https://www.weather.gov/documentation/services-web-api) · [NWS Louisville zone table](https://www.weather.gov/media/jkl/AOPweb.pdf)

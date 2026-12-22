@@ -1,0 +1,92 @@
+[
+  {
+    "at": "2026-12-16T19:00:00Z",
+    "kind": "poll",
+    "snapshot": {
+      "type": "FeatureCollection",
+      "features": [
+        {
+          "type": "Feature",
+          "geometry": null,
+          "properties": {
+            "id": "EXERCISE-B1",
+            "sent": "2026-12-16T19:00:00Z",
+            "effective": "2026-12-16T19:00:00Z",
+            "expires": "2026-12-16T19:06:00Z",
+            "messageType": "Alert",
+            "status": "Exercise",
+            "event": "Severe Thunderstorm Warning",
+            "severity": "Severe",
+            "description": "EXERCISE ONLY. Fictional provider message B1.",
+            "references": [],
+            "geocode": {
+              "SAME": [
+                "021227"
+              ]
+            }
+          }
+        }
+      ]
+    }
+  },
+  {
+    "at": "2026-12-16T19:01:00Z",
+    "kind": "failure",
+    "detail": "Synthetic timeout"
+  },
+  {
+    "at": "2026-12-16T19:04:00Z",
+    "kind": "poll",
+    "snapshot": {
+      "type": "FeatureCollection",
+      "features": []
+    }
+  },
+  {
+    "at": "2026-12-16T19:06:00Z",
+    "kind": "tick"
+  },
+  {
+    "at": "2026-12-16T19:09:00Z",
+    "kind": "failure",
+    "detail": "Synthetic outage"
+  },
+  {
+    "at": "2026-12-16T19:10:00Z",
+    "kind": "poll",
+    "snapshot": {
+      "type": "FeatureCollection",
+      "features": [
+        {
+          "type": "Feature",
+          "geometry": null,
+          "properties": {
+            "id": "EXERCISE-B1",
+            "sent": "2026-12-16T19:00:00Z",
+            "effective": "2026-12-16T19:00:00Z",
+            "expires": "2026-12-16T19:06:00Z",
+            "messageType": "Alert",
+            "status": "Exercise",
+            "event": "Severe Thunderstorm Warning",
+            "severity": "Severe",
+            "description": "EXERCISE ONLY. Fictional provider message B1.",
+            "references": [],
+            "geocode": {
+              "SAME": [
+                "021227"
+              ]
+            }
+          }
+        }
+      ]
+    }
+  },
+  {
+    "at": "2026-12-16T19:11:00Z",
+    "kind": "poll",
+    "snapshot": {
+      "type": "FeatureCollection",
+      "features": []
+    }
+  }
+]

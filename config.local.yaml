@@ -1,0 +1,46 @@
+# The checked-in profile runs offline exercises. See README.md for live opt-in.
+bot: ARESWxBot
+instance_id: ares-wxbot-warren-01
+area:
+  area_id: us-ky-warren
+  label: Warren County, Kentucky
+  county_fips: ["21227"]
+  nws_zones:
+    "21227": ["KYC227", "KYZ071"]
+  timezone: America/Chicago
+runtime:
+  exercise_mode: false
+  offline_first: true
+  data_dir: ./data
+  database: ./data/exercise/events.sqlite3
+  live_database: ./data/live/events.sqlite3
+  disk_limit_mb: 2048
+  health_interval_seconds: 30
+  public_output_enabled: true
+api:
+  host: 127.0.0.1
+  port: 8101
+mqtt:
+  enabled: false
+  host: localhost
+  port: 8883
+  tls: true
+  qos: 1
+  topic_prefix: ares/v1/events
+  credentials_env: ARES_MQTT_CREDENTIALS
+weather:
+  live_fetch_enabled: true
+  poll_interval_seconds: 60
+  history_hours: 24
+  stale_after_seconds: 300
+  contact_user_agent: "KQ4TIV nathanielbutts@gmail.com"
+  product_interval_seconds: 300
+  radar_enabled: true
+  radar_bbox: [-87.4, 36.25, -85.45, 37.7]
+  observations_enabled: true
+  observation_station: KBWG
+  spc_enabled: true
+  spc_point: [-86.4197, 36.9645]
+  water_enabled: true
+  water_gauge: "USGS-03314500"
+  tts_enabled: true

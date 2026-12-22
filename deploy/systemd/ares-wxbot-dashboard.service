@@ -1,0 +1,18 @@
+[Unit]
+Description=ARESWxBot local weather dashboard
+After=ares-wxbot-poll.service
+StartLimitIntervalSec=300
+StartLimitBurst=6
+
+[Service]
+Type=exec
+WorkingDirectory=%h/bin/ARESWxBot
+Environment=PYTHONPATH=src
+ExecStart=%h/bin/ARESWxBot/.venv/bin/python -B -m ares_wxbot --config config.local.yaml dashboard
+UMask=0077
+NoNewPrivileges=yes
+Restart=on-failure
+RestartSec=10s
+
+[Install]
+WantedBy=default.target

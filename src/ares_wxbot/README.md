@@ -1,3 +1,3 @@
 # Application source
 
-Phase 1 will add the mocked NWS adapter, lifecycle processing, SQLite persistence and a local replay entry point here. See the [architecture](../../docs/ARCHITECTURE.md) and [Phase 0 decisions](../../docs/PHASE_0.md).
+Run the exercise CLI with `PYTHONPATH=src python -m ares_wxbot`. See the [repository README](../../README.md) for replay commands and the [architecture](../../docs/ARCHITECTURE.md) for data and lifecycle rules.

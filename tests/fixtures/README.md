@@ -1,5 +1,9 @@
 # Offline lifecycle scenarios
 
-[lifecycle-scenarios.json](lifecycle-scenarios.json) specifies ordered inputs and expected outcomes for the mocked collector. Start each scenario with empty state and an injected UTC clock. The revision labels are symbolic. Generate representative provider payloads and wire the scenarios into the Phase 1 replay test. Every scenario is exercise-only.
+[lifecycle-scenarios.json](lifecycle-scenarios.json) records the Phase 0 scenario expectations. The executable replays are `cancel-and-late-update.json`, `expiry-during-outage.json`, and `exercise-and-unknown-status.json`. Use a separate exercise database for each.
 
-The existing [shared examples](../../shared/examples/) cover wire compatibility across all bots. They include one alert and one health event, so they cannot demonstrate revision ordering, expiry or source recovery on their own.
+A replay is a JSON array of steps ordered by ISO timestamps in `at`. A `poll` step supplies a complete GeoJSON FeatureCollection in `snapshot`. A `failure` step supplies simulated diagnostics in `detail`. A `tick` advances the clock while preserving the previous poll result. The CLI keeps the last success and alert state in SQLite between commands.
+
+The existing [shared examples](../../shared/examples/) cover wire compatibility. Real-looking input in this harness remains exercise data.
+
+Use `dashboard-preview.json` for an exercise dashboard with a polygon-based warning and a county-coded advisory without a polygon.

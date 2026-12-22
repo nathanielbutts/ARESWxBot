@@ -1,0 +1,1221 @@
+diff --git a/README.md b/README.md
+index 32ecb9015bbc1a5073f50b7106503dec1888cb32..88e0195a7c13ef3b1576bae2566a543d7f75725f 100644
+--- a/README.md
++++ b/README.md
+@@ -2,7 +2,7 @@
+ 
+ **Weather collection, official alert display and automated weather presentation**
+ 
+-Status: Phase 2 local weather dashboard (0.3.0). See the [design review](docs/PHASE_0.md) and [acceptance results](docs/ACCEPTANCE_CRITERIA.md).
++Status: Phase 3 radar and observations (0.4.0). See the [design review](docs/PHASE_0.md) and [acceptance results](docs/ACCEPTANCE_CRITERIA.md).
+ 
+ Collect, normalize and present authoritative regional weather information with clear freshness and provenance. Start with Warren County, Kentucky, then expand to configurable county groups.
+ 
+@@ -89,6 +89,31 @@ Warren County's simplified U.S. Census Bureau outline is bundled for offline use
+ 
+ Use `dashboard --port 0` for an available local port. Stop the dashboard with Ctrl+C. Rolling back the dashboard code requires no data migration. You can continue using the Phase 1 CLI against either database.
+ 
++## Enable radar and observations
++
++In your live `config.local.yaml`, add or change the product switches under the existing `weather:` section. Keep the Phase 1 live polling settings.
++
++```yaml
++weather:
++  radar_enabled: true
++  observations_enabled: true
++  spc_enabled: true
++  water_enabled: true
++```
++
++These switches are independent. For the single-county Warren profile, the defaults are the regional radar extent from `config.example.yaml`, station `KBWG`, the Bowling Green airport point for the SPC outlook, and the Barren River gauge `USGS-03314500`. When configuring another area, provide the enabled products' corresponding `radar_bbox`, `observation_station`, `spc_point`, or `water_gauge`. Coordinate arrays use longitude first. [NWS station identifier list](https://www.weather.gov/media/aviation/NWS%20TAF%20Sites.pdf) · [USGS station profile](https://waterdata.usgs.gov/monitoring-location/USGS-03314500)
++
++Restart the poller and dashboard in their separate terminals using the same config. The existing commands continue to apply. `poll --once` also fetches the enabled products once and lists the source states in its JSON output.
++
++| Panel | What the dashboard shows |
++|---|---|
++| Regional radar | Latest cached NOAA base-reflectivity frame, its product time and age, and county and alert outlines. A frame is stale after 15 minutes. |
++| Station observations | Station, report time, temperature, dew point, wind and available quality codes. The NWS feed can also provide humidity and station pressure. Reports age after 90 minutes. |
++| Day 1 convective outlook | SPC category at the configured point and the time window for that outlook. The pane marks upcoming and expired outlooks. |
++| River observations | USGS gage height and discharge, with a timestamp and quality status for each reading. A gage or discharge value is stale after 60 minutes. |
++
++The supplemental poller defaults to five minutes. The dashboard serves cached products locally and shows unknown values when a provider supplies no usable measurement. The station adapter can use a NOAA Aviation Weather Center METAR when the station request is unreachable or returns HTTP 403 or 404. The dashboard labels the source used. [NOAA radar imagery service](https://mapservices.weather.noaa.gov/eventdriven/rest/services/radar/radar_base_reflectivity_time/ImageServer) · [NWS API](https://www.weather.gov/documentation/services-web-api) · [NOAA Aviation Weather Center API](https://aviationweather.gov/data/api/) · [SPC outlooks](https://www.spc.noaa.gov/products/outlook/) · [USGS Water Data API](https://api.waterdata.usgs.gov/docs/)
++
+ ## Verify and roll back
+ 
+ ```bash
+@@ -99,7 +124,7 @@ PYTHONPATH=src python -m unittest discover -s tests -v
+ 
+ Install dependencies while connected or prepare an offline wheelhouse for your platform. Replay, status and the test suite run with networking disabled. The live adapter tests use synthetic HTTP responses. The first end-to-end NWS connectivity check is done with `poll --once`. The [fixture guide](tests/fixtures/) describes the supported replay input.
+ 
+-Stop the collector before copying a SQLite database to a private backup. For rollback to the offline Phase 1 build, use that code with the exercise configuration and database. Keep the live database for later inspection.
++Stop the collector before copying a SQLite database to a private backup. For rollback to the Phase 2 dashboard, use that code with the same live database. Phase 3 stores supplemental records in a separate SQLite table. For rollback to the offline Phase 1 build, use that code with the exercise configuration and database. Keep the live database for later inspection.
+ 
+ ## Project organization
+ ```text
+diff --git a/config.example.yaml b/config.example.yaml
+index ddb86766bb8c534f1da7dbc3f4d0b3a590f85d1b..96d7b19a2ace623c06a1f35108fbacd1f36dabdf 100644
+--- a/config.example.yaml
++++ b/config.example.yaml
+@@ -34,5 +34,13 @@ weather:
+   history_hours: 24
+   stale_after_seconds: 300
+   contact_user_agent: "REPLACE_WITH_OPERATOR_CONTACT"
++  product_interval_seconds: 300
+   radar_enabled: false
++  radar_bbox: [-87.4, 36.25, -85.45, 37.7]
++  observations_enabled: false
++  observation_station: KBWG
++  spc_enabled: false
++  spc_point: [-86.4197, 36.9645]
++  water_enabled: false
++  water_gauge: "USGS-03314500"
+   tts_enabled: false
+diff --git a/docs/ACCEPTANCE_CRITERIA.md b/docs/ACCEPTANCE_CRITERIA.md
+index 9a314ac6560c799f89ade487d138cb1cf298f576..80fb56acd0380ab94cfd241d31ba7b506f036897 100644
+--- a/docs/ACCEPTANCE_CRITERIA.md
++++ b/docs/ACCEPTANCE_CRITERIA.md
+@@ -27,6 +27,12 @@ Fourteen automated tests passed on Linux x86-64 using Python 3.12.16. Dashboard
+ 
+ Chromium verified the exercise and simulated live views at desktop and mobile widths. The county filter, text alternative, message expansion, live refresh to a stale state and keyboard focus retention worked. The browser made requests only to the local server during these checks.
+ 
++## Phase 3 product results
++
++Twenty automated tests passed on Linux x86-64 with Python 3.12.16. The supplemental cases cover matching NOAA raster image and time, stale and unavailable states, retained cached bytes after HTTP 429 and older data, station unit conversion and quality rejection, METAR fallback, SPC point-in-polygon selection and validity, and USGS stage and discharge quality. The shared contract and earlier phase tests also passed.
++
++Chromium showed a cached radar frame at desktop and mobile widths and marked it stale after a refresh. The dashboard loaded its assets and frame from loopback. A connected `poll --once` also cached all four supplemental products for Warren County. In that check, KBWG came from NOAA Aviation Weather Center and the separate NWS alerts request returned HTTP 403.
++
+ ## Project-specific gates
+ - Inject HTTP timeout, malformed JSON, 429/5xx and no network: preserve prior cache, show stale age, back off, and recover.
+ - Replay alert revision and cancel followed by an older update; never resurrect an older warning. Known expiry transitions offline using UTC.
+diff --git a/docs/ARCHITECTURE.md b/docs/ARCHITECTURE.md
+index 17eadb20e554a2efff9afa2880aacda59018c7d8..330d6e0daea42490afa400eb1dcb9029ccf558a9 100644
+--- a/docs/ARCHITECTURE.md
++++ b/docs/ARCHITECTURE.md
+@@ -31,6 +31,14 @@ NWS/NOAA/USGS/local sensors → adapters → normalize + deduplicate + lifecycle
+ - The map tests regional WGS84 polygon intersection against locally configured county boundaries. Provider codes remain valid county evidence when geometry is missing. Text identifies county codes, polygon overlap, or conflicting evidence. A polygon-only lifecycle is derived for the dashboard by reusing the collector's reference graph with the local intersection as scope evidence. The collector's saved events and state remain intact. The same view handles a linked cancellation of an alert identified by its polygon.
+ - The bundled simplified Warren County boundary uses Census TIGERweb, January 1, 2026 vintage, GEOID 21227. The view is for county-level alert context. [Census TIGERweb county layer](https://tigerweb.geo.census.gov/arcgis/rest/services/TIGERweb/State_County/MapServer/1) · [Source GeoJSON query](https://tigerweb.geo.census.gov/arcgis/rest/services/TIGERweb/State_County/MapServer/1/query?where=GEOID%3D%2721227%27&outFields=GEOID%2CNAME&outSR=4326&geometryPrecision=5&maxAllowableOffset=0.002&f=geojson)
+ 
++## Phase 3 supplemental products
++
++- The live poller schedules optional NOAA and USGS requests separately from the alert cycle. It limits response size and request time, retains earlier samples on errors and respects provider retry delays in continuous mode. The dashboard and status command read cached samples locally.
++- The radar adapter queries the NOAA MRMS raster catalog within a configured extent. It then exports the selected raster by ID at its provider timestamp. The bounded PNG and its metadata are stored in one SQLite write. The browser loads the frame by a content key so its displayed timestamp corresponds to that image. [NOAA time-enabled radar service](https://mapservices.weather.noaa.gov/eventdriven/rest/services/radar/radar_base_reflectivity_time/ImageServer)
++- NWS station data provide per-measurement quality codes where available. The adapter converts supported units and treats missing, rejected, questioned and unsupported readings as unknown. A NOAA Aviation Weather Center METAR can supply temperature, dew point and wind with its own timestamp and provenance. [NWS observation API](https://www.weather.gov/documentation/services-web-api) · [MADIS quality descriptors](https://madis.ncep.noaa.gov/madis_sfc_qc_notes.shtml)
++- SPC Day 1 uses the highest categorical polygon covering the configured point, retaining issue and validity times. The USGS adapter takes the latest stage and discharge from the configured gauge and preserves approval status, qualifiers and per-metric timestamps. A product with no usable timestamp remains unavailable. [SPC outlooks](https://www.spc.noaa.gov/products/outlook/) · [USGS continuous data schema](https://api.waterdata.usgs.gov/ogcapi/v0/collections/latest-continuous/schema?f=html)
++- Supplemental samples are display data stored by source and configured target. A failed product fetch changes its own status. Alert envelopes, lifecycle decisions, and the shared schema continue to use the Phase 1 contract.
++
+ ## Shared platform
+ - Linux Mint/Debian; Python 3.11+ proposed baseline. Python virtualenv, pinned dependencies after validation, pytest, JSON Schema validation. Separate non-root systemd service user per bot, config in /etc/ares-bots/<bot>/, writable data in /var/lib/ares-bots/<bot>/, logs via journald. No automatic install or service activation in this package.
+ - FastAPI local dashboard/API (bind loopback by default), SQLite WAL with single writer or serialized writes; transactions, backups via SQLite backup API; configurable retention and disk quotas. MQTT via Mosquitto optional. Serve local assets; map layers cached or bundled where licensed. Use HTTPS/authenticated reverse proxy for remote access.
+diff --git a/docs/ROADMAP.md b/docs/ROADMAP.md
+index 1f730a6a859a16bc975b6183d3689f1d0537c8fe..c412bb09e3cf3b9df17775b25211209bda43b6e3 100644
+--- a/docs/ROADMAP.md
++++ b/docs/ROADMAP.md
+@@ -1,6 +1,6 @@
+ # ARESWxBot — Phased roadmap
+ 
+-The Phase 0 baseline is in place. Phase 1 includes the offline collector, an opt-in NWS poller, and bounded recent-history reconciliation. Simulated HTTP and offline replay gates passed. A successful poll against the real endpoint remains to be verified. Phase 2 adds the local weather dashboard. Phases 3 through 5 are planned. See the [design review](PHASE_0.md) and [acceptance results](ACCEPTANCE_CRITERIA.md). Dates and effort are intentionally uncommitted until equipment and resource availability are known. Every phase ends with a testable gate and updated documentation. A failure stops the release and is investigated before progression.
++The Phase 0 baseline is in place. Phase 1 includes the offline collector, an opt-in NWS poller, and bounded recent-history reconciliation. Simulated HTTP and offline replay gates passed. A successful poll against the real endpoint remains to be verified. Phase 2 adds the local dashboard. Phase 3 adds opt-in radar, station observations, the SPC Day 1 outlook, and USGS river observations. Phases 4 and 5 are planned. See the [design review](PHASE_0.md) and [acceptance results](ACCEPTANCE_CRITERIA.md). Dates and effort are intentionally uncommitted until equipment and resource availability are known. Every phase ends with a testable gate and updated documentation. A failure stops the release and is investigated before progression.
+ 
+ | Phase | Milestone | Deliverables | Exit gate |
+ |---|---|---|---|
+@@ -18,6 +18,10 @@ Run the [local example](../README.md#run-a-local-exercise) to check replay. Use
+ 
+ Use the [dashboard exercise](../README.md#open-the-local-weather-dashboard) to inspect a polygon-based warning and an advisory with county codes. The [acceptance results](ACCEPTANCE_CRITERIA.md) cover county scope, missing geometry, expiry and stale-feed presentation.
+ 
++## Phase 3 verification
++
++Use the [live product switches](../README.md#enable-radar-and-observations) to run one product cycle for Warren County. See the [acceptance results](ACCEPTANCE_CRITERIA.md) for unit conversion, cached imagery, validity windows and stale-feed behavior.
++
+ ## Definition of done
+ - Demonstrate milestone tests; record platform, versions, fixture data and actual outcomes.
+ - Feature flags default safe/off; tests and documentation updated; version tagged and rollback documented.
+diff --git a/src/ares_wxbot/__init__.py b/src/ares_wxbot/__init__.py
+index 2a101a3b0e70cde4b9ebdffdeb34d3e0f38d41bb..e190cb2fff0267cfdb98fa83eeabdbb255352c1a 100644
+--- a/src/ares_wxbot/__init__.py
++++ b/src/ares_wxbot/__init__.py
+@@ -1,3 +1,3 @@
+ """ARESWxBot alert ingestion and replay."""
+ 
+-__version__ = "0.3.0"
++__version__ = "0.4.0"
+diff --git a/src/ares_wxbot/__main__.py b/src/ares_wxbot/__main__.py
+index 09bee1021cb521caa145766c6f2271ba81019b15..5aec546a6f76a6f40e6d4282b24c4dc9d0635e00 100644
+--- a/src/ares_wxbot/__main__.py
++++ b/src/ares_wxbot/__main__.py
+@@ -17,6 +17,7 @@ from .dashboard import serve_dashboard
+ from .geometry import BOUNDARY_DATA
+ from .live import now_utc, run_poller
+ from .nws import utc
++from .product_cache import enabled_products, view
+ 
+ MAX_REPLAY_BYTES = 16 * 1024 * 1024
+ 
+@@ -111,6 +112,8 @@ def main():
+                 if args.at is not None:
+                     apply_step(db, settings, utc(args.at), "tick")
+                 result = snapshot(db, settings, wall_time=wall_time)
++                if enabled_products(settings):
++                    result["products"] = view(db, settings, wall_time)
+             emit(result)
+         else:
+             with database(path, settings, write=False) as db:
+diff --git a/src/ares_wxbot/config.py b/src/ares_wxbot/config.py
+index 743caeea34278732a19cd669005ab57c3ddfc79b..87f440f9ad3db1463580c025f618ad8a568c8d94 100644
+--- a/src/ares_wxbot/config.py
++++ b/src/ares_wxbot/config.py
+@@ -7,12 +7,28 @@ from zoneinfo import ZoneInfo
+ import yaml
+ 
+ 
++@dataclass(frozen=True)
++class ProductSettings:
++    interval: int
++    radar_bbox: tuple[float, float, float, float] | None
++    station: str | None
++    spc_point: tuple[float, float] | None
++    gauge: str | None
++
++    def sources(self):
++        return {name: target for name, target in (
++            ("radar", self.radar_bbox), ("observations", self.station),
++            ("spc", self.spc_point), ("water", self.gauge),
++        ) if target is not None}
++
++
+ @dataclass(frozen=True)
+ class LiveSettings:
+     zones: dict[str, tuple[str, ...]]
+     user_agent: str
+     interval: int
+     history_hours: int
++    products: ProductSettings | None = None
+ 
+ 
+ @dataclass(frozen=True)
+@@ -88,4 +104,45 @@ def load_live_settings(area, weather, counties):
+     history = weather.get("history_hours", 24)
+     if type(history) is not int or not 1 <= history <= 144:
+         raise ValueError("weather.history_hours must be between 1 and 144.")
+-    return LiveSettings(zones, agent, interval, history)
++    return LiveSettings(zones, agent, interval, history, load_products(weather, counties))
++
++
++def coordinates(value, limits, label):
++    if not isinstance(value, list) or len(value) != len(limits) or any(
++        type(number) not in (int, float) or not low <= number <= high
++        for number, (low, high) in zip(value, limits)
++    ):
++        raise ValueError(f"Set {label} to valid longitude and latitude coordinates.")
++    return tuple(float(number) for number in value)
++
++
++def load_products(weather, counties):
++    flags = ("radar_enabled", "observations_enabled", "spc_enabled", "water_enabled")
++    enabled = [weather.get(flag, False) for flag in flags]
++    if any(type(flag) is not bool for flag in enabled):
++        raise ValueError("Product enable settings must be true or false.")
++    if not any(enabled):
++        return None
++    interval = weather.get("product_interval_seconds", 300)
++    if type(interval) is not int or not 300 <= interval <= 3600:
++        raise ValueError("weather.product_interval_seconds must be between 300 and 3600.")
++    defaults = {}
++    if counties == {"21227"}:
++        defaults = {"radar_bbox": [-87.4, 36.25, -85.45, 37.7], "observation_station": "KBWG",
++                    "spc_point": [-86.4197, 36.9645], "water_gauge": "USGS-03314500"}
++    options = defaults | weather
++    radar, observations, spc, water = enabled
++    bbox = None
++    if radar:
++        bbox = coordinates(options.get("radar_bbox"), [(-180, 180), (-85, 85)] * 2, "weather.radar_bbox")
++        west, south, east, north = bbox
++        if not (0 < east - west <= 30 and 0 < north - south <= 20):
++            raise ValueError("weather.radar_bbox must describe a regional west, south, east, north extent.")
++    station = options.get("observation_station") if observations else None
++    if observations and (not isinstance(station, str) or not re.fullmatch(r"[A-Z0-9]{3,6}", station)):
++        raise ValueError("Set weather.observation_station to an NWS station ID.")
++    point = coordinates(options.get("spc_point"), [(-180, 180), (-90, 90)], "weather.spc_point") if spc else None
++    gauge = options.get("water_gauge") if water else None
++    if water and (not isinstance(gauge, str) or not re.fullmatch(r"USGS-[0-9]{8,15}", gauge)):
++        raise ValueError("Set weather.water_gauge to a USGS monitoring location ID.")
++    return ProductSettings(interval, bbox, station, point, gauge)
+diff --git a/src/ares_wxbot/dashboard.py b/src/ares_wxbot/dashboard.py
+index 47e4b00e49e180c5509be6607b9e6d2d26f95384..c83bd41589c449cd0022fd22fcd0c05febcf469c 100644
+--- a/src/ares_wxbot/dashboard.py
++++ b/src/ares_wxbot/dashboard.py
+@@ -8,11 +8,14 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+ import json
+ import sqlite3
+ from urllib.parse import parse_qs, urlsplit
++import re
+ 
+ from .collector import database, revision_graph, snapshot
+ from .geometry import ASSETS, load_boundaries, map_paths, matching_counties
+ from .live import now_utc
+ from .nws import utc
++from .product_cache import radar_image, view
++from .product_views import other_panels, radar_panel
+ 
+ SEVERITY = {"extreme": 0, "severe": 1, "moderate": 2, "minor": 3}
+ CURRENT_STATES = ("active", "scheduled", "nws_active")
+@@ -263,7 +266,7 @@ def map_panel(boundaries, products, boundary_credit):
+     return f'<section class="map" aria-labelledby="map-heading"><h2 id="map-heading">County map</h2>{content}{credit}</section>'
+ 
+ 
+-def render_dashboard(status, groups, settings, boundaries, selected, boundary_credit):
++def render_dashboard(status, groups, settings, boundaries, selected, boundary_credit, supplemental):
+     current, review, history = groups
+     names = {county: boundaries[county].name if county in boundaries else f"FIPS {county}"
+              for county in settings.counties}
+@@ -287,6 +290,10 @@ def render_dashboard(status, groups, settings, boundaries, selected, boundary_cr
+     if history:
+         optional += f'<section aria-labelledby="history-heading"><h2 id="history-heading">Recent expired or canceled products</h2>{history_html}</section>'
+     mode = "Exercise data" if status["exercise"] else "NWS alerts"
++    timestamp = partial(time_tag, settings=settings)
++    radar = supplemental.get("radar")
++    radar_html = radar_panel(radar, shown_boundaries, current, timestamp) if radar else ""
++    panels = other_panels(supplemental, status["as_of"], timestamp)
+     return page("Weather alerts", f"""<header><p class="brand">ARESWxBot</p><span class="mode">{mode}</span>
+ <h1>Weather alerts</h1><p class="area-name">{escape(settings.label)}</p></header>
+ {source_panel(status, settings)}
+@@ -294,9 +301,9 @@ def render_dashboard(status, groups, settings, boundaries, selected, boundary_cr
+ <label for="county">County</label><select id="county" name="county">{''.join(options)}</select>
+ <button type="submit">Apply filter</button><a id="manual-refresh" href="?county={selected}">Refresh</a>
+ <label class="refresh-toggle" hidden><input id="refresh" type="checkbox" checked> Refresh every 30s</label></form>
+-<div id="products" class="layout"><div class="list">
++<div id="products"><div class="layout"><div class="list">
+ <section aria-labelledby="alerts-heading"><h2 id="alerts-heading">Current products ({len(active)})</h2>{current_html}</section>
+-{optional}</div>{map_panel(shown_boundaries, current, boundary_credit)}</div>""",
++{optional}{panels}</div><div class="weather-side">{radar_html}{map_panel(shown_boundaries, current, boundary_credit)}</div></div></div>""",
+         refresh_script=not status["exercise"])
+ 
+ 
+@@ -329,7 +336,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
+         self.send_header("X-Content-Type-Options", "nosniff")
+         self.send_header("Referrer-Policy", "no-referrer")
+         self.send_header("Content-Security-Policy",
+-                         "default-src 'none'; style-src 'self'; script-src 'self'; connect-src 'self'; "
++                         "default-src 'none'; img-src 'self'; style-src 'self'; script-src 'self'; connect-src 'self'; "
+                          "frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+         self.end_headers()
+         self.wfile.write(content)
+@@ -350,6 +357,17 @@ class DashboardHandler(BaseHTTPRequestHandler):
+             if asset in ASSET_TYPES:
+                 self.send_content(HTTPStatus.OK, (ASSETS / asset).read_bytes(), ASSET_TYPES[asset])
+                 return
++            if url.path == "/radar.png":
++                frames = parse_qs(url.query, max_num_fields=1).get("frame", [])
++                if len(frames) != 1 or not re.fullmatch(r"[0-9a-f]{64}", frames[0]):
++                    raise ValueError
++                with database(self.database_path, self.settings, write=False) as db:
++                    image = radar_image(db, self.settings, frames[0])
++                if image is None:
++                    self.message(HTTPStatus.NOT_FOUND, "Radar frame unavailable", "Reload for the latest cached frame.")
++                else:
++                    self.send_content(HTTPStatus.OK, image, "image/png")
++                return
+             if url.path != "/":
+                 self.message(HTTPStatus.NOT_FOUND, "Page unavailable", "Open the dashboard from its home page.")
+                 return
+@@ -364,7 +382,10 @@ class DashboardHandler(BaseHTTPRequestHandler):
+             with database(self.database_path, self.settings, write=False) as db:
+                 status = snapshot(db, self.settings, wall_time=wall_time)
+                 groups = classify(db, status, self.boundaries, selected)
+-            body = render_dashboard(status, groups, self.settings, self.boundaries, selected, self.boundary_credit)
++                supplemental = view(db, self.settings, wall_time)
++            body = render_dashboard(
++                status, groups, self.settings, self.boundaries, selected, self.boundary_credit, supplemental,
++            )
+         except (OSError, sqlite3.Error):
+             self.message(HTTPStatus.SERVICE_UNAVAILABLE, "Weather data unavailable",
+                          "Check the selected database and reload the dashboard.")
+diff --git a/src/ares_wxbot/dashboard_assets/dashboard.css b/src/ares_wxbot/dashboard_assets/dashboard.css
+index d726211d8c21e7c86b424f230e5f8b5b8167cdf0..e8afa87e1b1d6cecad682c0a469e897eab6ef7e3 100644
+--- a/src/ares_wxbot/dashboard_assets/dashboard.css
++++ b/src/ares_wxbot/dashboard_assets/dashboard.css
+@@ -61,3 +61,23 @@ summary { cursor: pointer; color: #14536b; width: fit-content; font-weight: 650;
+   main { padding-top: 1.4rem; }
+   .filters .refresh-toggle { margin-inline-start: 0; }
+ }
++
++.weather-side { display: grid; gap: 1rem; }
++.supplement-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr)); gap: 1rem; margin-top: 1rem; align-items: start; }
++.supplement { background: #fbfeff; border: 1px solid #bdced6; border-radius: .75rem; padding: 1rem 1.1rem; }
++.supplement h2 { margin: 0; }
++.supplement.stale, .supplement.degraded, .supplement.unavailable { border-top: .25rem solid #a94c1b; }
++.supplement.stale .product-heading span, .supplement.degraded .product-heading span,
++.supplement.unavailable .product-heading span { color: #8a3414; }
++.supplement .metadata { overflow-wrap: anywhere; }
++.provider-error { margin-top: .65rem; }
++.radar-picture { position: relative; border: 1px solid #b1c8d3; border-radius: .5rem; overflow: hidden; margin-bottom: .6rem; background: #e9f1f4; }
++.radar-picture img { width: 100%; height: auto; display: block; }
++.radar-picture svg { position: absolute; inset: 0; width: 100%; height: 100%; }
++.radar-picture path { fill: none; stroke-width: 2; vector-effect: non-scaling-stroke; filter: drop-shadow(0 0 1px #fff); }
++.radar-county { stroke: #236486; }
++.radar-alert { stroke: #a8401b; }
++.metric-grid { margin: .65rem 0; display: grid; grid-template-columns: 1fr 1fr; gap: .6rem .85rem; }
++.metric-grid dd { font-size: 1rem; font-weight: 650; }
++.metric-grid small { color: #415864; font-weight: 400; display: block; }
++.outlook-category { font-weight: 700; }
+diff --git a/src/ares_wxbot/live.py b/src/ares_wxbot/live.py
+index 927876417779f8a29621d22aef865113b0ff8721..678f88bd1daba7bb93746d75fc4e1324693cac44 100644
+--- a/src/ares_wxbot/live.py
++++ b/src/ares_wxbot/live.py
+@@ -7,6 +7,7 @@ import fcntl
+ from http.client import HTTPException
+ import json
+ import os
++from threading import Event, Thread
+ from time import monotonic, sleep
+ from urllib.error import HTTPError, URLError
+ from urllib.parse import urlencode, urljoin, urlsplit
+@@ -14,6 +15,8 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
+ 
+ from .collector import apply_step, database, snapshot
+ from .nws import utc
++from .product_cache import enabled_products, refresh_once, refresh_periodically, view
++from .products import ProductClient
+ 
+ ORIGIN = "https://api.weather.gov"
+ MAX_PAGES = 12
+@@ -181,11 +184,23 @@ def run_poller(path, settings, once, emit):
+         pass
+     with polling_lock(path):
+         client = NWSClient(settings.live)
++        products = ProductClient(settings.live.user_agent) if enabled_products(settings) else None
++        stop = Event()
++        worker = None
++        if products and not once:
++            worker = Thread(target=refresh_periodically,
++                            args=(path, settings, products, stop, retry_delay), daemon=True)
++            worker.start()
+         interval = settings.live.interval
+         retry = interval
+         try:
+             while True:
+                 result, retry_after = poll_cycle(path, settings, client)
++                if products:
++                    if once:
++                        refresh_once(path, settings, products)
++                    with database(path, settings, write=False) as db:
++                        result["products"] = view(db, settings, utc(now_utc().isoformat()))
+                 emit(result)
+                 failed = result["source"]["last_failure"] is not None
+                 if once:
+@@ -203,3 +218,7 @@ def run_poller(path, settings, once, emit):
+                         apply_step(db, settings, utc(now_utc().isoformat()), "tick")
+         except KeyboardInterrupt:
+             return 0
++        finally:
++            if worker:
++                stop.set()
++                worker.join(timeout=1)
+diff --git a/src/ares_wxbot/product_cache.py b/src/ares_wxbot/product_cache.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..e7630acd31304e4b554636e3c5c7e143a65f0a9c
+--- /dev/null
++++ b/src/ares_wxbot/product_cache.py
+@@ -0,0 +1,163 @@
++"""Atomically cache supplemental samples and keep source freshness independent."""
++from datetime import datetime, timezone
++from hashlib import sha256
++import json
++import sqlite3
++import sys
++from time import monotonic
++
++from .collector import database
++from .nws import encoded, utc
++from .products import ProductError
++
++TABLE = """CREATE TABLE IF NOT EXISTS supplemental_products (
++    source TEXT NOT NULL,
++    scope TEXT NOT NULL,
++    attempted_at TEXT NOT NULL,
++    problem TEXT,
++    observed_at TEXT,
++    payload TEXT,
++    image BLOB,
++    image_key TEXT,
++    PRIMARY KEY (source, scope)
++)"""
++MAX_AGE = {"radar": 15 * 60, "observations": 90 * 60, "water": 60 * 60}
++
++
++def enabled_products(settings):
++    return settings.live.products.sources() if settings.live and settings.live.products else {}
++
++
++def available(db):
++    return db.execute(
++        "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'supplemental_products'"
++    ).fetchone() is not None
++
++
++def age_seconds(observed, at):
++    return max(0, int((datetime.fromisoformat(at) - datetime.fromisoformat(observed)).total_seconds()))
++
++
++def view(db, settings, at):
++    sources = enabled_products(settings)
++    table_exists = bool(sources) and available(db)
++    result = {}
++    for source, scope in sources.items():
++        row = db.execute(
++            """SELECT attempted_at, problem, observed_at, payload, image_key
++               FROM supplemental_products WHERE source = ? AND scope = ?""",
++            (source, encoded(scope)),
++        ).fetchone() if table_exists else None
++        if row is None:
++            result[source] = {"state": "unavailable", "scope": scope}
++            continue
++        observed = row["observed_at"]
++        payload = json.loads(row["payload"]) if row["payload"] else None
++        age = age_seconds(observed, at) if observed else None
++        if observed is None:
++            state = "unavailable"
++        elif source == "spc":
++            if at >= payload["valid_until"]:
++                state = "stale"
++            elif at < payload["valid_from"]:
++                state = "upcoming"
++            else:
++                state = "degraded" if row["problem"] else "current"
++        elif age >= MAX_AGE[source]:
++            state = "stale"
++        else:
++            state = "degraded" if row["problem"] else "current"
++        result[source] = {"state": state, "scope": scope, "observed_at": observed, "age_seconds": age,
++                          "problem": row["problem"], "attempted_at": row["attempted_at"],
++                          "payload": payload, "image_key": row["image_key"]}
++    return result
++
++
++def radar_image(db, settings, key):
++    bbox = enabled_products(settings).get("radar")
++    if bbox is None or not available(db):
++        return None
++    row = db.execute(
++        "SELECT image FROM supplemental_products WHERE source = 'radar' AND scope = ? AND image_key = ?",
++        (encoded(bbox), key),
++    ).fetchone()
++    return row["image"] if row else None
++
++
++def commit_sample(db, source, scope, attempted, sample, problem):
++    db.execute(TABLE)
++    scope = encoded(scope)
++    current = db.execute(
++        "SELECT attempted_at, observed_at FROM supplemental_products WHERE source = ? AND scope = ?",
++        (source, scope),
++    ).fetchone()
++    if current and attempted < current["attempted_at"]:
++        return
++    if (current and sample and current["observed_at"]
++            and sample.observed_at < current["observed_at"]):
++        sample, problem = None, "Provider returned an older sample. Showing the cached product."
++    if sample is None:
++        db.execute(
++            """INSERT INTO supplemental_products (source, scope, attempted_at, problem)
++               VALUES (?, ?, ?, ?) ON CONFLICT(source, scope) DO UPDATE SET
++               attempted_at = excluded.attempted_at, problem = excluded.problem""",
++            (source, scope, attempted, problem),
++        )
++        return
++    image_key = None
++    if sample.image:
++        image_key = sha256(sample.observed_at.encode() + sample.image).hexdigest()
++    db.execute(
++        """INSERT INTO supplemental_products VALUES (?, ?, ?, NULL, ?, ?, ?, ?)
++           ON CONFLICT(source, scope) DO UPDATE SET attempted_at = excluded.attempted_at,
++           problem = NULL, observed_at = excluded.observed_at, payload = excluded.payload,
++           image = excluded.image, image_key = excluded.image_key""",
++        (source, scope, attempted, sample.observed_at, encoded(sample.payload), sample.image, image_key),
++    )
++
++
++def collect_product(path, settings, client, source, scope, clock=None):
++    if clock is None:
++        clock = lambda: datetime.now(timezone.utc)
++    sample = None
++    problem = None
++    retry_after = None
++    try:
++        sample = getattr(client, source)(scope)
++    except ProductError as error:
++        problem = str(error)
++        retry_after = error.retry_after
++    except (ValueError, TypeError, OverflowError, RecursionError):
++        problem = "Provider returned invalid product data."
++    now = clock()
++    attempted = utc(now.isoformat())
++    if sample and (datetime.fromisoformat(sample.observed_at) - now).total_seconds() > 120:
++        sample, problem = None, "Provider timestamp is ahead of the collector clock."
++    with database(path, settings, write=True) as db:
++        commit_sample(db, source, scope, attempted, sample, problem)
++    return retry_after
++
++
++def refresh_once(path, settings, client):
++    for source, scope in enabled_products(settings).items():
++        collect_product(path, settings, client, source, scope)
++
++
++def refresh_periodically(path, settings, client, stop, retry_delay):
++    sources = enabled_products(settings)
++    due = dict.fromkeys(sources, 0.0)
++    interval = settings.live.products.interval
++    while not stop.is_set():
++        for source, scope in sources.items():
++            if stop.is_set():
++                return
++            if monotonic() < due[source]:
++                continue
++            retry_after = None
++            try:
++                retry_after = collect_product(path, settings, client, source, scope)
++            except (OSError, sqlite3.Error, ValueError) as error:
++                print(f"ARESWxBot {source} cache: {error}", file=sys.stderr, flush=True)
++            delay = retry_delay(retry_after, datetime.now(timezone.utc))
++            due[source] = monotonic() + max(interval, delay)
++        stop.wait(max(0, min(due.values()) - monotonic()))
+diff --git a/src/ares_wxbot/product_views.py b/src/ares_wxbot/product_views.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..8fe2269f72bf8c06719174cd7e7ceead53a749c8
+--- /dev/null
++++ b/src/ares_wxbot/product_views.py
+@@ -0,0 +1,116 @@
++"""Render supplemental weather products as part of the local dashboard."""
++from html import escape
++
++from .geometry import parts
++from .product_cache import MAX_AGE, age_seconds
++from .products import IMAGE_SIZE
++
++RISK = {"TSTM": "General thunderstorms", "MRGL": "Marginal risk", "SLGT": "Slight risk",
++        "ENH": "Enhanced risk", "MDT": "Moderate risk", "HIGH": "High risk"}
++QUALITY = {"Z": "Preliminary", "C": "Coarse pass", "S": "Screened", "V": "Verified",
++           "X": "Rejected", "Q": "Questioned", "G": "Subjective good", "B": "Subjective bad"}
++
++
++def panel(title, source, reading, body, extra_class=""):
++    state = reading["state"]
++    labels = {"current": "Current", "upcoming": "Upcoming", "degraded": "Cached",
++              "stale": "Stale", "unavailable": "Unavailable"}
++    failure = reading.get("problem")
++    if failure:
++        body += f'<p class="metadata provider-error">{escape(failure)}</p>'
++    return f"""<section class="supplement {state} {extra_class}">
++<div class="product-heading"><h2>{title}</h2><span>{labels[state]}</span></div>
++<p class="metadata">{source}</p>{body}</section>"""
++
++
++def radar_overlay(bbox, boundaries, alerts):
++    west, south, east, north = bbox
++    width, height = IMAGE_SIZE
++
++    def path(polygons):
++        def xy(lon, lat):
++            x = (lon - west) / (east - west) * width
++            y = (north - lat) / (north - south) * height
++            return f"{x:.2f},{y:.2f}"
++        return " ".join("M " + " L ".join(xy(*point) for point in ring) + " Z"
++                        for shape in polygons for ring in shape)
++
++    county_paths = "".join(f'<path class="radar-county" d="{path(item.polygons)}"/>' for item in boundaries)
++    alert_paths = "".join(f'<path class="radar-alert" d="{path(shapes)}"/>'
++                          for product in alerts if product.state != "scheduled"
++                          and (shapes := parts(product.event["area"].get("geometry"))))
++    return f'<svg aria-hidden="true" viewBox="0 0 {width} {height}">{county_paths}{alert_paths}</svg>'
++
++
++def radar_panel(reading, boundaries, alerts, time_tag):
++    key = reading.get("image_key")
++    if key:
++        observed = time_tag(reading["observed_at"])
++        age = reading["age_seconds"] // 60
++        overlay = radar_overlay(reading["payload"]["bbox"], boundaries, alerts)
++        line = "Blue outlines show counties. Orange outlines show alert polygons."
++        body = f"""<div class="radar-picture">
++<img src="/radar.png?frame={escape(key)}" width="{IMAGE_SIZE[0]}" height="{IMAGE_SIZE[1]}"
++alt="NOAA radar base reflectivity in the configured regional extent.">{overlay}</div>
++<p class="metadata">Frame {observed} · {age} min old. {line}</p>
++<p class="metadata">A blank frame provides no radar coverage confirmation.</p>"""
++    else:
++        body = "<p>No verified radar frame is cached.</p>"
++    body += '<p><a href="https://radar.weather.gov/" rel="noreferrer">Open NWS radar</a></p>'
++    return panel("Regional radar", "NOAA MRMS base reflectivity", reading, body, "radar-panel")
++
++
++def metrics_view(metrics, at, time_tag, *, river=False):
++    rows = []
++    for row in metrics:
++        value = "Unknown" if row["value"] is None else f'{row["value"]:,.1f} {escape(row["unit"])}'
++        quality = row.get("quality")
++        quality = quality if river else QUALITY.get(quality, "Quality unknown")
++        details = []
++        if quality:
++            details.append(escape(str(quality)))
++        if river and row.get("qualifier"):
++            details.append(escape(str(row["qualifier"])))
++        observed = row.get("observed_at")
++        if observed:
++            details.insert(0, time_tag(observed))
++            if age_seconds(observed, at) >= MAX_AGE["water"]:
++                details.append("Stale")
++        metadata = f'<small>{" · ".join(details)}</small>' if details else ""
++        rows.append(f'<div><dt>{escape(row["label"])}</dt><dd>{value}{metadata}</dd></div>')
++    return f'<dl class="metric-grid">{"".join(rows)}</dl>'
++
++
++def other_panels(products, at, time_tag):
++    panels = []
++    for key in ("observations", "spc", "water"):
++        reading = products.get(key)
++        if reading is None:
++            continue
++        data = reading.get("payload")
++        if key == "observations":
++            body = ("<p>No station report is cached.</p>" if data is None else
++                    f'<p class="metadata">Observed {time_tag(reading["observed_at"])}</p>'
++                    f'{metrics_view(data["metrics"], at, time_tag)}')
++            provider = escape(data["provider"]) if data else "NOAA"
++            panels.append(panel("Station observations", f'{provider} · {escape(reading["scope"])}', reading, body))
++        elif key == "spc":
++            lon, lat = reading["scope"]
++            if data is None:
++                body = "<p>No dated outlook is cached.</p>"
++            else:
++                category = RISK.get(data["category"], "No outlook category at this point")
++                body = f"""<p class="outlook-category">{category}</p><p class="metadata">
++Issued {time_tag(reading['observed_at'])}<br>Valid {time_tag(data['valid_from'])}
++through {time_tag(data['valid_until'])}</p>"""
++            body += '<p><a href="https://www.spc.noaa.gov/products/outlook/" rel="noreferrer">Open SPC outlooks</a></p>'
++            panels.append(panel("Day 1 convective outlook", f'SPC · {lat:.4f}, {lon:.4f}', reading, body))
++        else:
++            body = ("<p>No dated gauge reading is cached.</p>" if data is None else
++                    metrics_view(data["metrics"], at, time_tag, river=True))
++            site = escape(reading["scope"])
++            body += f'<p><a href="https://waterdata.usgs.gov/monitoring-location/{site}/" rel="noreferrer">Open USGS gauge</a></p>'
++            panels.append(panel("River observations", f'USGS · {site}', reading, body))
++    if not panels:
++        return ""
++    return '<div class="supplement-grid">' + "".join(panels) + '</div>'
+diff --git a/src/ares_wxbot/products.py b/src/ares_wxbot/products.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..32ae4e59faef0340d8f60c817c5fa567c6993174
+--- /dev/null
++++ b/src/ares_wxbot/products.py
+@@ -0,0 +1,265 @@
++"""Fetch timestamped, read-only products from NOAA and USGS."""
++from dataclasses import dataclass
++from datetime import datetime, timezone
++from http.client import HTTPException
++import json
++from math import isfinite
++import struct
++from time import monotonic
++from urllib.error import HTTPError, URLError
++from urllib.parse import urlencode, urlsplit
++from urllib.request import HTTPRedirectHandler, Request, build_opener
++
++from .geometry import in_polygon, on_segment, parts
++from .nws import polygon, utc
++
++RADAR = ("https://mapservices.weather.noaa.gov/eventdriven/rest/services/"
++         "radar/radar_base_reflectivity_time/ImageServer")
++SPC = "https://www.spc.noaa.gov/products/outlook/day1otlk_cat.nolyr.geojson"
++STATIONS = "https://api.weather.gov/stations"
++METAR = "https://aviationweather.gov/api/data/metar"
++WATER = "https://api.waterdata.usgs.gov/ogcapi/v0/collections/latest-continuous/items"
++IMAGE_SIZE = (640, 440)
++MAX_BYTES = 4 * 1024 * 1024
++CATEGORIES = ("TSTM", "MRGL", "SLGT", "ENH", "MDT", "HIGH")
++OBS_METRICS = (
++    ("temperature", "Temperature", "°F", {"degC": (1.8, 32), "degF": (1, 0)}),
++    ("dewpoint", "Dew point", "°F", {"degC": (1.8, 32), "degF": (1, 0)}),
++    ("relativeHumidity", "Relative humidity", "%", {"percent": (1, 0)}),
++    ("windSpeed", "Wind speed", "mph", {"km_h-1": (0.621371, 0), "m_s-1": (2.236936, 0)}),
++    ("windGust", "Wind gust", "mph", {"km_h-1": (0.621371, 0), "m_s-1": (2.236936, 0)}),
++    ("barometricPressure", "Station pressure", "hPa", {"Pa": (0.01, 0), "hPa": (1, 0)}),
++)
++WATER_METRICS = {"00065": ("Gage height", "ft", {"ft"}),
++                 "00060": ("Discharge", "ft³/s", {"ft^3/s", "ft3/s", "cfs"})}
++REJECTED_QC = {"B", "Q", "X"}
++TRUSTED_HOSTS = frozenset(urlsplit(url).netloc for url in (RADAR, SPC, STATIONS, METAR, WATER))
++
++
++@dataclass(frozen=True)
++class Sample:
++    observed_at: str
++    payload: dict
++    image: bytes | None = None
++
++
++class ProductError(Exception):
++    def __init__(self, message, retry_after=None, status=None, *, connection_failed=False):
++        super().__init__(message)
++        self.retry_after = retry_after
++        self.status = status
++        self.connection_failed = connection_failed
++
++
++def provider_url(url):
++    target = urlsplit(url)
++    if target.scheme != "https" or target.netloc not in TRUSTED_HOSTS or target.fragment:
++        raise ProductError("Provider returned an unexpected URL.")
++    return url
++
++
++class ProviderRedirect(HTTPRedirectHandler):
++    def redirect_request(self, request, fp, code, msg, headers, newurl):
++        return super().redirect_request(request, fp, code, msg, headers, provider_url(newurl))
++
++
++def feature_properties(feature):
++    if not isinstance(feature, dict) or feature.get("type") != "Feature" or not isinstance(feature.get("properties"), dict):
++        raise ProductError("Provider returned an invalid GeoJSON feature.")
++    return feature["properties"]
++
++
++def feature_list(document):
++    if not isinstance(document, dict) or document.get("type") != "FeatureCollection" or not isinstance(document.get("features"), list):
++        raise ProductError("Provider returned an invalid GeoJSON collection.")
++    return document["features"]
++
++
++def number(value):
++    try:
++        result = float(value) if type(value) in (int, float, str) else None
++    except (ValueError, OverflowError):
++        return None
++    return result if result is not None and isfinite(result) else None
++
++
++def metrics_for_station(properties):
++    rows = []
++    for key, label, unit, conversions in OBS_METRICS:
++        raw = properties.get(key)
++        if not isinstance(raw, dict):
++            raw = {}
++        quality = raw.get("qualityControl")
++        if not isinstance(quality, str):
++            quality = None
++        value = number(raw.get("value"))
++        code = raw.get("unitCode")
++        code = code.removeprefix("wmoUnit:") if isinstance(code, str) else None
++        converted = None
++        if value is not None and code in conversions and quality not in REJECTED_QC:
++            scale, offset = conversions[code]
++            converted = number(value * scale + offset)
++        rows.append({"label": label, "value": converted, "unit": unit, "quality": quality})
++    return rows
++
++
++def spc_stamp(properties, field):
++    value = properties.get(field + "_ISO")
++    if value is not None:
++        return utc(value)
++    value = properties.get(field)
++    if not isinstance(value, str) or len(value) != 12 or not value.isascii() or not value.isdigit():
++        raise ProductError("The SPC outlook is missing its UTC timestamps.")
++    return utc(datetime.strptime(value, "%Y%m%d%H%M").replace(tzinfo=timezone.utc).isoformat())
++
++
++def covers(point, shape):
++    return in_polygon(point, shape) or any(
++        on_segment(a, b, point) for ring in shape for a, b in zip(ring, ring[1:])
++    )
++
++
++class ProductClient:
++    def __init__(self, user_agent, opener=None):
++        self.user_agent = user_agent
++        self.opener = opener if opener is not None else build_opener(ProviderRedirect())
++
++    def read(self, url, accept):
++        request = Request(provider_url(url), headers={"User-Agent": self.user_agent, "Accept": accept})
++        deadline = monotonic() + 12
++        data = bytearray()
++        try:
++            with self.opener.open(request, timeout=8) as response:
++                while chunk := response.read1(min(65536, MAX_BYTES + 1 - len(data))):
++                    data.extend(chunk)
++                    if len(data) > MAX_BYTES or monotonic() >= deadline:
++                        raise ProductError("Provider response exceeded its size or time budget.")
++        except HTTPError as error:
++            with error:
++                delay = error.headers.get("Retry-After") if error.headers else None
++                raise ProductError(f"Provider returned HTTP {error.code}.", delay, error.code) from None
++        except (OSError, URLError, HTTPException) as error:
++            raise ProductError(f"Provider connection failed ({type(error).__name__}).", connection_failed=True) from None
++        if not data or len(data) > MAX_BYTES:
++            raise ProductError("Provider returned an empty or oversized response.")
++        return bytes(data)
++
++    def document(self, url):
++        try:
++            return json.loads(self.read(url, "application/geo+json, application/json"))
++        except (ValueError, UnicodeError, RecursionError):
++            raise ProductError("Provider returned invalid JSON.") from None
++
++    def radar(self, bbox):
++        extent = ",".join(map(str, bbox))
++        query = {
++            "f": "json", "where": "category=1", "geometry": extent,
++            "geometryType": "esriGeometryEnvelope", "inSR": 4326,
++            "spatialRel": "esriSpatialRelIntersects", "orderByFields": "idp_validtime DESC,objectid DESC",
++            "outFields": "idp_validtime,objectid", "returnGeometry": "false", "resultRecordCount": 1,
++        }
++        result = self.document(f"{RADAR}/query?{urlencode(query)}")
++        try:
++            attributes = result["features"][0]["attributes"]
++            raster, milliseconds = attributes["objectid"], attributes["idp_validtime"]
++            if type(raster) is not int or raster <= 0 or type(milliseconds) is not int or milliseconds <= 0:
++                raise ValueError
++            observed = utc(datetime.fromtimestamp(milliseconds / 1000, timezone.utc).isoformat())
++        except (ValueError, KeyError, TypeError, IndexError, OverflowError, OSError):
++            raise ProductError("NOAA returned no timestamped radar frame for this extent.") from None
++        export = {"f": "image", "bbox": extent, "bboxSR": 4326, "imageSR": 4326,
++                  "size": ",".join(map(str, IMAGE_SIZE)), "adjustAspectRatio": "false",
++                  "format": "png32", "transparent": "false", "time": milliseconds,
++                  "mosaicRule": json.dumps({"mosaicMethod": "esriMosaicLockRaster", "lockRasterIds": [raster]})}
++        image = self.read(f"{RADAR}/exportImage?{urlencode(export)}", "image/png")
++        if (len(image) < 33 or image[:16] != b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR"
++                or struct.unpack("!II", image[16:24]) != IMAGE_SIZE
++                or image[-12:] != b"\x00\x00\x00\x00IEND\xaeB\x60\x82"):
++            raise ProductError("NOAA returned an invalid radar image.")
++        return Sample(observed, {"bbox": list(bbox), "raster_id": raster}, image)
++
++    def observations(self, station):
++        try:
++            doc = self.document(f"{STATIONS}/{station}/observations/latest")
++        except ProductError as error:
++            if error.status not in (403, 404) and not error.connection_failed:
++                raise
++            return self.metar(station)
++        properties = feature_properties(doc)
++        provider_station = properties.get("station")
++        if provider_station != f"{STATIONS}/{station}":
++            raise ProductError("NWS observation does not match the configured station.")
++        return Sample(utc(properties.get("timestamp")), {"station": station, "provider": "NWS station feed",
++                                                         "metrics": metrics_for_station(properties)})
++
++    def metar(self, station):
++        query = urlencode({"ids": station, "format": "json"})
++        reports = self.document(f"{METAR}?{query}")
++        if not isinstance(reports, list):
++            raise ProductError("Aviation Weather Center returned an invalid METAR response.")
++        valid = [row for row in reports if isinstance(row, dict) and row.get("icaoId") == station
++                 and type(row.get("obsTime")) is int and row["obsTime"] > 0]
++        if not valid:
++            raise ProductError("Aviation Weather Center supplied no dated METAR for this station.")
++        report = max(valid, key=lambda row: row["obsTime"])
++        timestamp = utc(datetime.fromtimestamp(report["obsTime"], timezone.utc).isoformat())
++        conversions = (("temp", "Temperature", "°F", 1.8, 32),
++                       ("dewp", "Dew point", "°F", 1.8, 32),
++                       ("wspd", "Wind speed", "mph", 1.150779, 0),
++                       ("wgst", "Wind gust", "mph", 1.150779, 0))
++        metrics = []
++        for key, label, unit, scale, offset in conversions:
++            value = number(report.get(key))
++            converted = number(value * scale + offset) if value is not None else None
++            metrics.append({"label": label, "value": converted, "unit": unit, "quality": None})
++        return Sample(timestamp, {"station": station, "provider": "NOAA Aviation Weather Center METAR",
++                                  "metrics": metrics})
++
++    def spc(self, point):
++        features = feature_list(self.document(SPC))
++        if not features:
++            raise ProductError("The SPC feed supplied no dated Day 1 outlook.")
++        windows = set()
++        categories = []
++        for feature in features:
++            properties = feature_properties(feature)
++            windows.add(tuple(spc_stamp(properties, key) for key in ("ISSUE", "VALID", "EXPIRE")))
++            label = properties.get("LABEL")
++            if label not in CATEGORIES:
++                raise ProductError("SPC returned an unrecognized outlook category.")
++            shape = polygon(feature.get("geometry"))
++            if shape is None:
++                raise ProductError("SPC returned a category without polygon geometry.")
++            if any(covers(point, part) for part in parts(shape)):
++                categories.append(label)
++        if len(windows) != 1:
++            raise ProductError("SPC outlook categories have inconsistent timestamps.")
++        issued, begins, ends = windows.pop()
++        if not begins < ends or issued >= ends:
++            raise ProductError("SPC outlook timestamps are out of order.")
++        risk = max(categories, key=CATEGORIES.index) if categories else None
++        return Sample(issued, {"point": list(point), "category": risk, "valid_from": begins, "valid_until": ends})
++
++    def water(self, gauge):
++        query = {"monitoring_location_id": gauge, "parameter_code": "00065,00060",
++                 "statistic_id": "00011", "limit": 100, "f": "json"}
++        result = self.document(f"{WATER}?{urlencode(query)}")
++        latest = {}
++        for feature in feature_list(result):
++            props = feature_properties(feature)
++            code = props.get("parameter_code")
++            if props.get("monitoring_location_id") != gauge or code not in WATER_METRICS:
++                continue
++            timestamp = utc(props.get("time"))
++            if code not in latest or latest[code][0] < timestamp:
++                latest[code] = timestamp, props
++        if not latest:
++            raise ProductError("USGS supplied no dated stage or discharge reading.")
++        rows = []
++        for code, (label, unit, accepted) in WATER_METRICS.items():
++            timestamp, props = latest.get(code, (None, {}))
++            value = number(props.get("value")) if props.get("unit_of_measure") in accepted else None
++            rows.append({"label": label, "value": value, "unit": unit, "observed_at": timestamp,
++                         "quality": props.get("approval_status"), "qualifier": props.get("qualifier")})
++        return Sample(max(timestamp for timestamp, _ in latest.values()),
++                      {"gauge": gauge, "metrics": rows})
+diff --git a/tests/test_products.py b/tests/test_products.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..d5efa8f94226462a558be990c27e8b63ec489a04
+--- /dev/null
++++ b/tests/test_products.py
+@@ -0,0 +1,241 @@
++"""Fixture coverage for the supplemental adapters, cache and offline dashboard."""
++from datetime import datetime, timedelta, timezone
++from email.message import Message
++from http.client import HTTPConnection
++from io import BytesIO
++import json
++from pathlib import Path
++import re
++import struct
++import tempfile
++import unittest
++from urllib.error import HTTPError
++from urllib.parse import parse_qs, urlsplit
++from zlib import compress, crc32
++
++from ares_wxbot.collector import database
++from ares_wxbot.config import load_settings
++from ares_wxbot.nws import utc
++from ares_wxbot.product_cache import collect_product, radar_image, view
++from ares_wxbot.products import IMAGE_SIZE, ProductClient, ProductError
++import test_dashboard
++
++ROOT = Path(__file__).resolve().parents[1]
++NOW = datetime.fromisoformat("2026-12-16T19:20:00Z")
++
++
++def png(rgb=(20, 100, 160)):
++    width, height = IMAGE_SIZE
++
++    def chunk(kind, data):
++        return (struct.pack("!I", len(data)) + kind + data
++                + struct.pack("!I", crc32(kind + data)))
++    header = struct.pack("!IIBBBBB", width, height, 8, 2, 0, 0, 0)
++    pixels = (b"\x00" + bytes(rgb) * width) * height
++    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header)
++            + chunk(b"IDAT", compress(pixels)) + chunk(b"IEND", b""))
++
++
++class Responses:
++    def __init__(self, *responses):
++        self.requests = []
++        self.responses = iter(responses)
++
++    def open(self, request, *, timeout):
++        self.requests.append(request)
++        response = next(self.responses)
++        if isinstance(response, Exception):
++            raise response
++        return BytesIO(response if isinstance(response, bytes) else json.dumps(response).encode())
++
++
++def published(at):
++    return {"features": [{"attributes": {"objectid": 17, "idp_validtime": int(at.timestamp() * 1000)}}]}
++
++
++def weather_feature(properties, geometry=None):
++    return {"type": "Feature", "properties": properties, "geometry": geometry}
++
++
++def gauge_row(code, value, unit, at=NOW, quality="Provisional"):
++    return weather_feature({"monitoring_location_id": "USGS-03314500", "parameter_code": code,
++                            "time": at.isoformat(), "value": value, "unit_of_measure": unit,
++                            "approval_status": quality})
++
++
++def station_report(at):
++    return weather_feature({
++        "station": "https://api.weather.gov/stations/KBWG", "timestamp": at.isoformat(),
++        "temperature": {"value": 20, "unitCode": "wmoUnit:degC", "qualityControl": "V"},
++        "dewpoint": {"value": 10, "unitCode": "wmoUnit:degC", "qualityControl": "Q"},
++        "windSpeed": {"value": 16.09344, "unitCode": "wmoUnit:km_h-1", "qualityControl": "S"},
++        "windGust": {"value": None, "unitCode": "wmoUnit:km_h-1"},
++        "barometricPressure": {"value": 101325, "unitCode": "wmoUnit:Pa", "qualityControl": "C"},
++    })
++
++
++def outlook(now):
++    window = {"ISSUE_ISO": (now - timedelta(hours=1)).isoformat(), "VALID_ISO": now.isoformat(),
++              "EXPIRE_ISO": (now + timedelta(hours=10)).isoformat()}
++    shape = [[[-88, 35], [-85, 35], [-85, 38], [-88, 38], [-88, 35]]]
++    return {"type": "FeatureCollection", "features": [
++        weather_feature({**window, "LABEL": label}, {"type": "Polygon", "coordinates": shape})
++        for label in ("MRGL", "ENH")
++    ]}
++
++
++def config_for_products(text):
++    text = text.replace("exercise_mode: true", "exercise_mode: false")
++    text = text.replace("live_fetch_enabled: false", "live_fetch_enabled: true")
++    text = text.replace("REPLACE_WITH_OPERATOR_CONTACT", "(WxBot Test, ops@localhost.test)")
++    for product in ("radar", "observations", "spc", "water"):
++        text = text.replace(f"{product}_enabled: false", f"{product}_enabled: true")
++    return text
++
++
++class ProductTest(unittest.TestCase):
++    def setUp(self):
++        temp = tempfile.TemporaryDirectory()
++        self.addCleanup(temp.cleanup)
++        self.directory = Path(temp.name)
++        self.path = self.directory / "products.sqlite3"
++        config = self.directory / "live.yaml"
++        config.write_text(config_for_products((ROOT / "config.example.yaml").read_text()))
++        self.settings = load_settings(config)
++        self.products = self.settings.live.products
++        self.agent = self.settings.live.user_agent
++        with database(self.path, self.settings, write=True):
++            pass
++
++    def state(self, settings=None, at=NOW):
++        settings = settings or self.settings
++        with database(self.path, settings, write=False) as db:
++            return view(db, settings, utc(at.isoformat()))
++
++    def collect(self, name, *responses, clock=NOW):
++        client = ProductClient(self.agent, Responses(*responses))
++        return collect_product(self.path, self.settings, client, name, self.products.sources()[name], lambda: clock)
++
++    def test_legacy_warren_profile_can_enable_radar_with_existing_switch(self):
++        profile = self.directory / "legacy.yaml"
++        text = (ROOT / "config.example.yaml").read_text()
++        text = config_for_products(text)
++        new_keys = ("radar_bbox:", "observation_station:", "spc_point:", "water_gauge:")
++        profile.write_text("\n".join(line for line in text.splitlines()
++                                     if not line.lstrip().startswith(new_keys)))
++        self.assertEqual(load_settings(profile).live.products.sources(), self.products.sources())
++        profile.write_text(profile.read_text().replace("exercise_mode: false", "exercise_mode: true")
++                           .replace("live_fetch_enabled: true", "live_fetch_enabled: false"))
++        self.assertIsNone(load_settings(profile).live)
++
++    def test_radar_uses_same_timestamp_and_raster_for_image(self):
++        responses = Responses(published(NOW), png())
++        sample = ProductClient(self.agent, responses).radar(self.products.radar_bbox)
++        self.assertEqual(sample.observed_at, utc(NOW.isoformat()))
++        query, export = [parse_qs(urlsplit(request.full_url).query) for request in responses.requests]
++        self.assertEqual(query["orderByFields"], ["idp_validtime DESC,objectid DESC"])
++        self.assertEqual(query["geometry"], export["bbox"])
++        self.assertEqual(export["time"], [str(int(NOW.timestamp() * 1000))])
++        self.assertEqual(json.loads(export["mosaicRule"][0])["lockRasterIds"], [17])
++        with self.assertRaisesRegex(ProductError, "invalid radar image"):
++            ProductClient(self.agent, Responses(published(NOW), b"wrong image")).radar(self.products.radar_bbox)
++
++    def test_observation_conversions_unknown_and_metar_fallback(self):
++        station = self.products.station
++        sample = ProductClient(self.agent, Responses(station_report(NOW))).observations(station)
++        rows = {item["label"]: item for item in sample.payload["metrics"]}
++        self.assertAlmostEqual(rows["Temperature"]["value"], 68)
++        self.assertAlmostEqual(rows["Wind speed"]["value"], 10, places=4)
++        self.assertEqual(rows["Dew point"]["quality"], "Q")
++        self.assertIsNone(rows["Dew point"]["value"])
++        self.assertIsNone(rows["Wind gust"]["value"])
++        self.assertAlmostEqual(rows["Station pressure"]["value"], 1013.25)
++        error = HTTPError("https://api.weather.gov", 403, "", Message(), BytesIO())
++        metar = [{"icaoId": "KBWG", "obsTime": int(NOW.timestamp()), "temp": 20, "wspd": 10,
++                  "wgst": None, "altim": 1013}]
++        sample = ProductClient(self.agent, Responses(error, metar)).observations(station)
++        self.assertEqual(sample.payload["provider"], "NOAA Aviation Weather Center METAR")
++        metrics = {item["label"]: item for item in sample.payload["metrics"]}
++        self.assertAlmostEqual(metrics["Wind speed"]["value"], 11.50779)
++        self.assertIsNone(metrics["Temperature"]["quality"])
++        self.assertNotIn("Station pressure", metrics)
++
++    def test_outlook_category_validity_and_gauge_quality(self):
++        data = outlook(NOW)
++        sample = ProductClient(self.agent, Responses(data)).spc(self.products.spc_point)
++        self.assertEqual(sample.payload["category"], "ENH")
++        outside = ProductClient(self.agent, Responses(data)).spc((-90, 37))
++        self.assertIsNone(outside.payload["category"])
++        empty = {"type": "FeatureCollection", "features": []}
++        with self.assertRaisesRegex(ProductError, "no dated"):
++            ProductClient(self.agent, Responses(empty)).spc(self.products.spc_point)
++        self.collect("spc", data)
++        self.assertEqual(self.state(at=NOW - timedelta(minutes=1))["spc"]["state"], "upcoming")
++        self.assertEqual(self.state(at=NOW + timedelta(hours=10))["spc"]["state"], "stale")
++        self.collect("water", {"type": "FeatureCollection", "features": [
++            gauge_row("00065", "9.4", "ft", quality="Provisional"), gauge_row("00060", None, "ft^3/s"),
++        ]})
++        gauge = self.state()["water"]
++        stage, discharge = gauge["payload"]["metrics"]
++        self.assertEqual((stage["value"], stage["quality"]), (9.4, "Provisional"))
++        self.assertIsNone(discharge["value"])
++
++    def test_failure_retry_and_older_response_preserve_cached_bytes(self):
++        self.assertEqual(self.state()["radar"]["state"], "unavailable")
++        frame = png()
++        self.collect("radar", published(NOW), frame)
++        radar = self.state()["radar"]
++        self.assertEqual(radar["state"], "current")
++        key = radar["image_key"]
++        headers = Message()
++        headers["Retry-After"] = "900"
++        retry = self.collect("radar", HTTPError("https://mapservices.weather.noaa.gov", 429, "", headers, BytesIO()),
++                             clock=NOW + timedelta(minutes=5))
++        self.assertEqual(retry, "900")
++        self.assertEqual(self.state(at=NOW + timedelta(minutes=5))["radar"]["state"], "degraded")
++        self.assertEqual(self.state(at=NOW + timedelta(minutes=15))["radar"]["state"], "stale")
++        self.collect("radar", published(NOW - timedelta(minutes=1)), png((6, 40, 100)),
++                     clock=NOW + timedelta(minutes=16))
++        radar = self.state(at=NOW + timedelta(minutes=16))["radar"]
++        self.assertIn("older sample", radar["problem"])
++        self.assertEqual(radar["image_key"], key)
++        with database(self.path, self.settings, write=False) as db:
++            self.assertEqual(radar_image(db, self.settings, key), frame)
++
++    def test_dashboard_serves_scoped_cached_products_offline(self):
++        case = test_dashboard.DashboardTest()
++        case.setUp()
++        self.addCleanup(case.doCleanups)
++        case.config.write_text(config_for_products(case.config.read_text()))
++        case.db = self.path
++        moment = datetime.now(timezone.utc)
++        old = moment - timedelta(minutes=20)
++        self.collect("radar", published(old), png(), clock=moment)
++        self.collect("observations", station_report(moment), clock=moment)
++        self.collect("spc", outlook(moment), clock=moment)
++        self.collect("water", {"type": "FeatureCollection", "features": [
++            gauge_row("00065", "9.4", "ft", moment)]}, clock=moment)
++        case.run_dashboard()
++        code, headers, body = case.get()
++        self.assertEqual(code, 200)
++        self.assertIn("Regional radar</h2><span>Stale", body)
++        self.assertIn("Station observations", body)
++        self.assertIn("68.0 °F", body)
++        self.assertIn("Enhanced risk", body)
++        self.assertIn("9.4 ft", body)
++        self.assertIn("Provisional", body)
++        self.assertIn("img-src 'self'", headers["Content-Security-Policy"])
++        key = re.search(r'/radar.png\?frame=([a-f0-9]{64})', body)[1]
++        connection = HTTPConnection("127.0.0.1", case.port, timeout=5)
++        try:
++            connection.request("GET", f"/radar.png?frame={key}")
++            response = connection.getresponse()
++            self.assertEqual(response.getheader("Content-Type"), "image/png")
++            self.assertEqual(response.read(), png())
++        finally:
++            connection.close()
++        self.assertEqual(case.get("/radar.png?frame=" + "0" * 64)[0], 404)
++
++
++if __name__ == "__main__":
++    unittest.main()

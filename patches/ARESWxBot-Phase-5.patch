@@ -1,0 +1,615 @@
+diff --git a/README.md b/README.md
+index 879ad0af1665c10ceea3f56f2ff354f697f77fd7..7b5ccfd306a95beb972d5da8269b0ffdef66be4a 100644
+--- a/README.md
++++ b/README.md
+@@ -2,7 +2,7 @@
+ 
+ **Weather collection, official alert display and automated weather presentation**
+ 
+-Status: Phase 4 radar basemap and approved presentation (0.5.0). See the [design review](docs/PHASE_0.md) and [acceptance results](docs/ACCEPTANCE_CRITERIA.md).
++Status: Phase 5 recovery and deployment tools (0.6.0). See the [design review](docs/PHASE_0.md) and [acceptance results](docs/ACCEPTANCE_CRITERIA.md).
+ 
+ Collect, normalize and present authoritative regional weather information with clear freshness and provenance. Start with Warren County, Kentucky, then expand to configurable county groups.
+ 
+@@ -149,6 +149,52 @@ wx presentation approve EVENT_ID
+ 
+ A product must be an Actual, official NWS alert in the latest healthy active feed and the resolved current county projection. Cancellation, expiry, stale or degraded data, and revocation remove a product from presentation. OBS carries the approved alert view. Speech plays separately on the computer's default audio device.
+ 
++## Back up and restore
++
++Run from the repository root with `.venv` active. The following drill uses a new private directory on every run, including when repeated. It tests recovery without using your live database.
++
++```bash
++export PYTHONPATH=src
++mkdir -p data
++drill=$(mktemp -d data/recovery.XXXXXX)
++python -m ares_wxbot --db "$drill/exercise.sqlite3" replay tests/fixtures/expiry-during-outage.json &&
++python -m ares_wxbot --db "$drill/exercise.sqlite3" backup "$drill/saved.sqlite3" &&
++python -m ares_wxbot --db "$drill/restored.sqlite3" restore "$drill/saved.sqlite3" &&
++python -m ares_wxbot --db "$drill/restored.sqlite3" status
++```
++
++The backup and restore should report the same event count and cursor. Restore preserves committed events, provider revisions, cached imagery, and speech claims. The restored database starts muted and requires fresh approval before any Phase 4 output. A prior backup can be older than a receiver's checkpoint, so reconcile delivery before using the restored database as your live source.
++
++For a live backup, set `--config config.local.yaml` before the command and run `backup data/backups/live-YYYYMMDD.sqlite3` with a unique filename. To check that snapshot, run `--config config.local.yaml --db data/restore-check/events.sqlite3 restore data/backups/live-YYYYMMDD.sqlite3` using a new destination. The backup can run while the database is in use. Keep a separate private copy of the matching configuration. [Python SQLite backup API](https://docs.python.org/3.12/library/sqlite3.html#sqlite3.Connection.backup)
++
++## Resume an offline handoff
++
++Use `backfill` for a bounded, read-only page of committed events. `events` remains the full JSONL export. For example, use the exercise database from the drill:
++
++```bash
++python -m ares_wxbot --db "$drill/exercise.sqlite3" backfill --limit 3 > "$drill/page.json"
++python -c 'import json,sys; [print(json.dumps(event)) for event in json.load(sys.stdin)["events"]]'   < "$drill/page.json" > "$drill/page.jsonl"
++```
++
++Import the JSONL into the appropriate receiver. Save the returned `next_cursor` only after that page imports successfully. When `has_more` is true, rerun `backfill` with `--after` and that cursor. Reuse the last accepted cursor to check for events appended later. Replaying a page retains its wire event IDs. An outbox restored to an earlier or divergent point rejects a checkpoint it cannot match. Resume from a known earlier checkpoint or from the beginning.
++
++## Add a county or run under systemd
++
++For example, to configure a separate Warren and Simpson County profile, copy your settings to a private YAML file under `data/`. Give the new profile a distinct `instance_id`, `area_id`, and `runtime.live_database`. Use these county and forecast-zone mappings, and explicitly configure the location settings for any enabled radar, station, outlook, or river feed. The dashboard can also take a local county boundary file using `--boundaries`. [NWS Louisville forecast zone table](https://preview.weather.gov/media/jkl/AOPweb.pdf#page=6)
++
++```yaml
++area:
++  area_id: us-ky-warren-simpson
++  label: Warren and Simpson counties, Kentucky
++  county_fips: ["21227", "21213"]
++  nws_zones:
++    "21227": ["KYC227", "KYZ071"]
++    "21213": ["KYC213", "KYZ072"]
++  timezone: America/Chicago
++```
++
++The optional [deployment guide](deploy/README.md) covers user-level systemd units for the poller and local dashboard, plus a 24-hour field verification procedure.
++
+ ## Verify and roll back
+ 
+ ```bash
+@@ -159,7 +205,7 @@ PYTHONPATH=src python -m unittest discover -s tests -v
+ 
+ Install dependencies while connected or prepare an offline wheelhouse for your platform. Replay, status and the test suite run with networking disabled. The live adapter tests use synthetic HTTP responses. The first end-to-end NWS connectivity check is done with `poll --once`. The [fixture guide](tests/fixtures/) describes the supported replay input.
+ 
+-Stop the collector before copying a SQLite database to a private backup. For rollback from Phase 4, return to the Phase 3 code and use your existing live database. For rollback to the Phase 2 dashboard, use that code with the same live database. Phase 3 stores supplemental records in a separate SQLite table. For rollback to the offline Phase 1 build, use that code with the exercise configuration and database. Keep the live database for later inspection.
++For rollback from Phase 5, stop any services and run the Phase 4 code with your existing database. For rollback from Phase 4, return to the Phase 3 code and use your existing live database. For rollback to the Phase 2 dashboard, use that code with the same live database. Phase 3 stores supplemental records in a separate SQLite table. For rollback to the offline Phase 1 build, use that code with the exercise configuration and database. Keep the live database for later inspection.
+ 
+ ## Project organization
+ ```text
+diff --git a/deploy/README.md b/deploy/README.md
+index da78da06f1f36a90f5803a112803608a4f18f81e..becefa2b506ef68e98d70c60b702b18f376c922d 100644
+--- a/deploy/README.md
++++ b/deploy/README.md
+@@ -1,3 +1,39 @@
+-# Deployment
++# Local service deployment
+ 
+-Deployment and rollback instructions belong here when a service is ready for field testing. The [acceptance criteria](../docs/ACCEPTANCE_CRITERIA.md) and [roadmap](../docs/ROADMAP.md) define the release gates.
++The optional units in `systemd/` run ARESWxBot as your Linux user. They expect this checkout at `~/bin/ARESWxBot`, the existing `.venv`, and a working live `config.local.yaml`. Adjust `WorkingDirectory` and `ExecStart` together if your checkout is elsewhere. The dashboard listens on loopback using the existing CLI default. [systemd service reference](https://www.freedesktop.org/software/systemd/man/256/systemd.service.html)
++
++## Start and inspect the services
++
++First verify your live profile with the README's `poll --once` command and stop any manually started poller and dashboard. Use the same database path for both services.
++
++```bash
++cd ~/bin/ARESWxBot
++mkdir -p ~/.config/systemd/user
++cp --update=none deploy/systemd/ares-wxbot-*.service ~/.config/systemd/user/
++systemctl --user daemon-reload
++systemctl --user start ares-wxbot-poll.service ares-wxbot-dashboard.service
++systemctl --user status ares-wxbot-poll.service ares-wxbot-dashboard.service
++journalctl --user -u ares-wxbot-poll.service -u ares-wxbot-dashboard.service -n 30
++```
++
++If user units already exist, compare and merge your local settings. Open [http://127.0.0.1:8101/](http://127.0.0.1:8101/) and check the age of the last successful poll. After validation, use `systemctl --user enable ares-wxbot-poll.service ares-wxbot-dashboard.service` to start them with your user service manager. The units leave the Phase 4 speech process under direct operator control.
++
++## 24-hour field verification
++
++Record the service start time, last successful provider poll, free disk space and event count. Check those same values at the end of a 24-hour run. Record any service restarts and unresolved history gaps.
++
++```bash
++systemctl --user show ares-wxbot-poll.service -p ActiveEnterTimestamp -p NRestarts -p ActiveState
++journalctl --user -u ares-wxbot-poll.service --since "24 hours ago"
++df -h data
++```
++
++Afterward, run the README restore drill into an unused destination. Compare its event count and cursor with the backup report and check that stale feed status is still visible offline. The automated suite also advances an exercise through a simulated overnight outage and duplicate replay.
++
++## Stop and revert
++
++```bash
++systemctl --user disable --now ares-wxbot-dashboard.service ares-wxbot-poll.service
++```
++
++Use the foreground commands from the README when you want to run the services manually. For a code rollback, stop the units before switching versions. The Phase 4 collector and dashboard can open the existing database.
+diff --git a/deploy/systemd/ares-wxbot-dashboard.service b/deploy/systemd/ares-wxbot-dashboard.service
+new file mode 100644
+index 0000000000000000000000000000000000000000..b1065a4e0cfd0ddab212c71b9e445dbd5d80ed17
+--- /dev/null
++++ b/deploy/systemd/ares-wxbot-dashboard.service
+@@ -0,0 +1,18 @@
++[Unit]
++Description=ARESWxBot local weather dashboard
++After=ares-wxbot-poll.service
++StartLimitIntervalSec=300
++StartLimitBurst=6
++
++[Service]
++Type=exec
++WorkingDirectory=%h/bin/ARESWxBot
++Environment=PYTHONPATH=src
++ExecStart=%h/bin/ARESWxBot/.venv/bin/python -B -m ares_wxbot --config config.local.yaml dashboard
++UMask=0077
++NoNewPrivileges=yes
++Restart=on-failure
++RestartSec=10s
++
++[Install]
++WantedBy=default.target
+diff --git a/deploy/systemd/ares-wxbot-poll.service b/deploy/systemd/ares-wxbot-poll.service
+new file mode 100644
+index 0000000000000000000000000000000000000000..cc85ecfc2cc1eef00066a2288efa3d211c46067f
+--- /dev/null
++++ b/deploy/systemd/ares-wxbot-poll.service
+@@ -0,0 +1,17 @@
++[Unit]
++Description=ARESWxBot live NWS poller
++StartLimitIntervalSec=300
++StartLimitBurst=6
++
++[Service]
++Type=exec
++WorkingDirectory=%h/bin/ARESWxBot
++Environment=PYTHONPATH=src
++ExecStart=%h/bin/ARESWxBot/.venv/bin/python -B -m ares_wxbot --config config.local.yaml poll
++UMask=0077
++NoNewPrivileges=yes
++Restart=on-failure
++RestartSec=15s
++
++[Install]
++WantedBy=default.target
+diff --git a/docs/ACCEPTANCE_CRITERIA.md b/docs/ACCEPTANCE_CRITERIA.md
+index 2f067ecb8fe907ddca30ea998ad5e4dc23b7e90c..1257ba85701985f686c13e7a4f45370237650a1e 100644
+--- a/docs/ACCEPTANCE_CRITERIA.md
++++ b/docs/ACCEPTANCE_CRITERIA.md
+@@ -39,6 +39,12 @@ Twenty-six automated tests passed on Linux x86-64. The Phase 4 cases covered loo
+ 
+ Chromium verified the local map at desktop and mobile widths, plus OBS refresh after approval and revocation. A connected NOAA check retrieved a timestamped transparent PNG. eSpeak NG synthesized a 22.05 kHz mono WAV from synthetic text. The tests exercised process termination on mute with a controlled playback process. Physical speaker playback and capture in OBS Studio were outside this test environment.
+ 
++## Phase 5 recovery results
++
++Thirty-two automated tests passed on Linux x86-64 with Python 3.12.16. Phase 5 tests covered byte-limited pagination, resumed delivery, mismatched restore cursors, two-county live query scope, backup with an uncommitted writer, failed and existing destinations, restore of speech claims with presentation disabled, and a simulated 24-hour outage and recovery with a duplicate replay. The shared contract checks also passed.
++
++The ARESemcommBot exercise inbox received nine events from two backfill pages. Reimporting those pages reported nine duplicates and zero additional events. Both systemd unit templates passed `systemd-analyze verify` with the test workspace and interpreter paths. The live 24-hour soak and NOAA Weather Radio hardware test remain open.
++
+ ## Project-specific gates
+ - Inject HTTP timeout, malformed JSON, 429/5xx and no network: preserve prior cache, show stale age, back off, and recover.
+ - Replay alert revision and cancel followed by an older update; never resurrect an older warning. Known expiry transitions offline using UTC.
+diff --git a/docs/ARCHITECTURE.md b/docs/ARCHITECTURE.md
+index 6bd87f819959971a696de9abd59f47c5f2214b23..37e0b3d1f81009de90a652477d69fc3a191e9fbc 100644
+--- a/docs/ARCHITECTURE.md
++++ b/docs/ARCHITECTURE.md
+@@ -45,6 +45,12 @@ NWS/NOAA/USGS/local sensors → adapters → normalize + deduplicate + lifecycle
+ - The operator approves an eligible alert revision by UUID. The projection requires a healthy feed, a matching county, an unexpired Actual NWS product in the latest active snapshot and a resolved current alert. The local OBS route queries eligibility and approval on each refresh. Exact source text is HTML-escaped and rendered with its line breaks. An unavailable feed suppresses approved products until recovery.
+ - Speech takes the same approved text on standard input to eSpeak NG. A durable SQLite claim precedes each local playback attempt. The watch process checks mute, revocation, expiry, feed freshness and resolved active status during playback. Approved items and speech status are confined to the live database. The speech engine runs only in the explicitly started presentation command.
+ 
++## Phase 5 recovery and deployment
++
++- Backfill pages use the committed SQLite outbox sequence and the corresponding event UUID as a cursor. The receiver can replay pages using existing wire IDs. A restored database checks that the cursor still refers to the same event before advancing. The full JSONL export remains available.
++- The SQLite backup API captures committed state. The snapshot is checked for integrity and foreign keys, then published atomically at a new owner-only path. Restore checks the same application profile, preserves event IDs and speech claims, and resets presentation approvals and mute. [Python SQLite backup API](https://docs.python.org/3.12/library/sqlite3.html#sqlite3.Connection.backup)
++- User-level systemd units run the existing foreground commands. The dashboard binds to loopback, and speech participation stays under its separate operator command. The field drill records uptime, restarts and disk usage. [systemd service restart behavior](https://www.freedesktop.org/software/systemd/man/256/systemd.service.html)
++
+ ## Shared platform
+ - Linux Mint/Debian; Python 3.11+ proposed baseline. Python virtualenv, pinned dependencies after validation, pytest, JSON Schema validation. Separate non-root systemd service user per bot, config in /etc/ares-bots/<bot>/, writable data in /var/lib/ares-bots/<bot>/, logs via journald. No automatic install or service activation in this package.
+ - FastAPI local dashboard/API (bind loopback by default), SQLite WAL with single writer or serialized writes; transactions, backups via SQLite backup API; configurable retention and disk quotas. MQTT via Mosquitto optional. Serve local assets; map layers cached or bundled where licensed. Use HTTPS/authenticated reverse proxy for remote access.
+diff --git a/docs/ROADMAP.md b/docs/ROADMAP.md
+index f69f1bd2339fda7431ec1359002fd97924745bf3..6da0ef4b462bb1374caf79b18045b21daa6d2d9c 100644
+--- a/docs/ROADMAP.md
++++ b/docs/ROADMAP.md
+@@ -1,6 +1,6 @@
+ # ARESWxBot — Phased roadmap
+ 
+-The Phase 0 baseline is in place. Phase 1 includes the offline collector, an opt-in NWS poller, and bounded recent-history reconciliation. Simulated HTTP and offline replay gates passed. A successful poll against the real endpoint remains to be verified. Phase 2 adds the local dashboard. Phase 3 adds opt-in radar, station observations, the SPC Day 1 outlook, and USGS river observations. Phase 4 adds a bundled radar basemap, approved presentation and optional local speech. Phase 5 is planned. See the [design review](PHASE_0.md) and [acceptance results](ACCEPTANCE_CRITERIA.md). Dates and effort are intentionally uncommitted until equipment and resource availability are known. Every phase ends with a testable gate and updated documentation. A failure stops the release and is investigated before progression.
++The Phase 0 baseline is in place. Phase 1 includes the offline collector, an opt-in NWS poller, and bounded recent-history reconciliation. Simulated HTTP and offline replay gates passed. A successful poll against the real endpoint remains to be verified. Phase 2 adds the local dashboard. Phase 3 adds opt-in radar, station observations, the SPC Day 1 outlook, and USGS river observations. Phase 4 adds a bundled radar basemap, approved presentation and optional local speech. Phase 5 begins with recovery tools, multi-county verification and optional deployment units. See the [design review](PHASE_0.md) and [acceptance results](ACCEPTANCE_CRITERIA.md). Dates and effort are intentionally uncommitted until equipment and resource availability are known. Every phase ends with a testable gate and updated documentation. A failure stops the release and is investigated before progression.
+ 
+ | Phase | Milestone | Deliverables | Exit gate |
+ |---|---|---|---|
+@@ -26,6 +26,10 @@ Use the [live product switches](../README.md#enable-radar-and-observations) to r
+ 
+ Review the [local approval workflow](../README.md#approve-live-alerts-for-obs-or-local-speech), then test approval, revocation and local mute. Confirm the offline basemap still shows the county and regional reference features when the radar frame is unavailable.
+ 
++## Phase 5 verification
++
++The first slice covers checked backup and restore, resumable offline outbox delivery, multi-county scope, and optional user services. Fixture tests include outage, restart and an accelerated 24-hour exercise. Follow the [deployment guide](../deploy/README.md) for the unattended field run. NOAA Weather Radio reception and field soak remain open.
++
+ ## Definition of done
+ - Demonstrate milestone tests; record platform, versions, fixture data and actual outcomes.
+ - Feature flags default safe/off; tests and documentation updated; version tagged and rollback documented.
+diff --git a/src/ares_wxbot/__init__.py b/src/ares_wxbot/__init__.py
+index f9be904a3ec6ed510c06f9f30df23a259203dfb4..a5ce992bb15b80057a9d05739d03421de069bfea 100644
+--- a/src/ares_wxbot/__init__.py
++++ b/src/ares_wxbot/__init__.py
+@@ -1,3 +1,3 @@
+ """ARESWxBot alert ingestion and replay."""
+ 
+-__version__ = "0.5.0"
++__version__ = "0.6.0"
+diff --git a/src/ares_wxbot/__main__.py b/src/ares_wxbot/__main__.py
+index 8aa5f75df397d7e2ac69087ec24c2bdcf382a19d..3b2eaa54ed610d4b42966d7c5a721cc8b6523084 100644
+--- a/src/ares_wxbot/__main__.py
++++ b/src/ares_wxbot/__main__.py
+@@ -19,6 +19,7 @@ from .live import now_utc, run_poller
+ from .nws import utc
+ from .product_cache import enabled_products, view
+ from .presentation import run_presentation
++from .recovery import copy_database, page_outbox
+ 
+ MAX_REPLAY_BYTES = 16 * 1024 * 1024
+ 
+@@ -77,6 +78,13 @@ def main():
+     status = commands.add_parser("status", help="Show alerts and source health")
+     status.add_argument("--at", help="Advance the exercise clock to an ISO timestamp")
+     commands.add_parser("events", help="Read committed events as JSON Lines")
++    backfill = commands.add_parser("backfill", help="Read a resumable JSON page from the local outbox")
++    backfill.add_argument("--after", help="Cursor from the previous imported page")
++    backfill.add_argument("--limit", type=int, default=100, metavar="COUNT", help="Maximum events per page (1–500)")
++    backup = commands.add_parser("backup", help="Save a verified SQLite snapshot to a new path")
++    backup.add_argument("destination", type=Path)
++    restore = commands.add_parser("restore", help="Restore a snapshot to a new, unused database path")
++    restore.add_argument("source", type=Path)
+     web = commands.add_parser("dashboard", help="Open the read-only dashboard on loopback")
+     web.add_argument("--port", type=dashboard_port, default=8101, help="Use 0 for a free port")
+     web.add_argument("--boundaries", type=Path, help="Local county GeoJSON with GEOID and NAME properties")
+@@ -95,6 +103,17 @@ def main():
+     try:
+         settings = load_settings(args.config)
+         path = args.db if args.db is not None else settings.database
++        if args.command == "backfill":
++            with database(path, settings, write=False) as db:
++                result = page_outbox(db, args.after, args.limit)
++            emit(result)
++            return 0
++        if args.command == "backup":
++            emit(copy_database(path, args.destination, settings))
++            return 0
++        if args.command == "restore":
++            emit(copy_database(args.source, path, settings, restoring=True))
++            return 0
+         if args.command == "presentation":
+             return run_presentation(path, settings, args, emit)
+         if args.command == "dashboard":
+diff --git a/src/ares_wxbot/recovery.py b/src/ares_wxbot/recovery.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..b0c86376c0a40784b570b0360727793f7ec1b430
+--- /dev/null
++++ b/src/ares_wxbot/recovery.py
+@@ -0,0 +1,144 @@
++"""Bounded offline outbox pages and verified SQLite backup and restore."""
++from contextlib import closing
++from datetime import datetime, timezone
++import json
++import os
++from pathlib import Path
++import re
++import sqlite3
++import stat
++from tempfile import mkstemp
++from time import monotonic
++from uuid import UUID
++
++from .collector import database, private
++from .nws import utc
++
++PAGE_BYTES = 4 * 1024 * 1024
++SQLITE_MAX_INTEGER = 2**63 - 1
++SIDECARS = ("-wal", "-shm", "-journal")
++
++
++def record_cursor(sequence, event_id):
++    return f"{sequence}:{event_id}"
++
++
++def page_outbox(db, after, limit):
++    if not 1 <= limit <= 500:
++        raise ValueError("Outbox page limit must be between 1 and 500.")
++    sequence = 0
++    if after is not None:
++        match = re.fullmatch(r"([1-9][0-9]{0,18}):([0-9a-f-]{36})", after)
++        if not match:
++            raise ValueError("Invalid outbox cursor. Copy next_cursor from the prior page.")
++        sequence = int(match[1])
++        try:
++            event_id = str(UUID(match[2]))
++        except ValueError:
++            raise ValueError("Invalid outbox cursor. Copy next_cursor from the prior page.") from None
++        if sequence > SQLITE_MAX_INTEGER or event_id != match[2]:
++            raise ValueError("Invalid outbox cursor. Copy next_cursor from the prior page.")
++        row = db.execute("SELECT event_id FROM outbox WHERE sequence = ?", (sequence,)).fetchone()
++        if row is None or row["event_id"] != event_id:
++            raise ValueError("Outbox cursor is absent from this database. Reconcile from an older cursor or the beginning.")
++    items = []
++    size = 0
++    more = False
++    next_cursor = after
++    rows = db.execute(
++        "SELECT sequence, event_id, envelope FROM outbox WHERE sequence > ? ORDER BY sequence LIMIT ?",
++        (sequence, limit + 1),
++    )
++    for row in rows:
++        record_size = len(row["envelope"].encode("utf-8"))
++        if len(items) == limit or (items and size + record_size > PAGE_BYTES):
++            more = True
++            break
++        items.append(json.loads(row["envelope"]))
++        size += record_size
++        next_cursor = record_cursor(row["sequence"], row["event_id"])
++    return {"events": items, "next_cursor": next_cursor, "has_more": more}
++
++
++def ensure_new_destination(path):
++    files = [path, *(Path(str(path) + suffix) for suffix in SIDECARS)]
++    if any(candidate.exists() or candidate.is_symlink() for candidate in files):
++        raise FileExistsError(f"Choose a new SQLite destination without existing files: {path}")
++
++
++def database_report(db):
++    row = db.execute("SELECT sequence, event_id FROM outbox ORDER BY sequence DESC LIMIT 1").fetchone()
++    event_count = db.execute("SELECT COUNT(*) FROM outbox").fetchone()[0]
++    return {"events": event_count, "next_cursor": record_cursor(*row) if row else None}
++
++
++def verify_database(db):
++    if db.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
++        raise ValueError("SQLite integrity check failed.")
++    if db.execute("PRAGMA foreign_key_check").fetchone() is not None:
++        raise ValueError("SQLite foreign-key check failed.")
++
++
++def mute_restored_output(db):
++    tables = {row[0] for row in db.execute("SELECT name FROM sqlite_schema WHERE type = 'table'")}
++    if "speech_control" in tables:
++        db.execute("INSERT OR REPLACE INTO speech_control VALUES (1, 1)")
++    if "presentation_approvals" in tables:
++        restored_at = utc(datetime.now(timezone.utc).isoformat())
++        db.execute("UPDATE presentation_approvals SET approved = 0, changed_at = ?, operator = ? WHERE approved = 1",
++                   (restored_at, "restore"))
++
++
++def copy_database(source, destination, settings, *, restoring=False):
++    """Publish a checked snapshot atomically to a previously unused path."""
++    source = source.absolute()
++    destination = destination.absolute()
++    source_path = source.resolve()
++    destination_path = destination.resolve()
++    if destination_path in {source_path, *(Path(str(source_path) + suffix) for suffix in SIDECARS)}:
++        raise ValueError("Choose a destination separate from the source and its SQLite sidecars.")
++    destination.parent.mkdir(parents=True, mode=0o700, exist_ok=True)
++    private(destination.parent, stat.S_ISDIR)
++    ensure_new_destination(destination)
++    fd, temporary_name = mkstemp(prefix=".wxbot-snapshot-", dir=destination.parent)
++    os.close(fd)
++    temporary = Path(temporary_name)
++    locked_since = None
++
++    def progress(status, remaining, total):
++        nonlocal locked_since
++        if status not in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
++            locked_since = None
++            return
++        now = monotonic()
++        if locked_since is None:
++            locked_since = now
++        elif now - locked_since >= 30:
++            raise ValueError("Source database is busy. Retry the backup after the writer completes.")
++
++    try:
++        with database(source, settings, write=False) as original, closing(sqlite3.connect(temporary)) as copy:
++            # The profile check opened a read transaction. Let the backup API
++            # manage its own snapshot so a rollback-journal writer can continue.
++            original.rollback()
++            original.backup(copy, pages=256, progress=progress, sleep=0.2)
++            # A standalone snapshot must not depend on any journal sidecar.
++            copy.execute("PRAGMA journal_mode=DELETE")
++            verify_database(copy)
++            if restoring:
++                with copy:
++                    mute_restored_output(copy)
++            report = database_report(copy)
++        with temporary.open("rb") as stream:
++            os.fsync(stream.fileno())
++        ensure_new_destination(destination)
++        os.link(temporary, destination)
++        temporary.unlink()
++        directory = os.open(destination.parent, os.O_RDONLY | os.O_DIRECTORY)
++        try:
++            os.fsync(directory)
++        finally:
++            os.close(directory)
++        return {**report, "path": str(destination), "operation": "restore" if restoring else "backup"}
++    finally:
++        temporary.unlink(missing_ok=True)
+diff --git a/tests/test_recovery.py b/tests/test_recovery.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..2876c9f5e53cf86257eab14ef2f878fb14f01e06
+--- /dev/null
++++ b/tests/test_recovery.py
+@@ -0,0 +1,181 @@
++"""Verify offline recovery, cursor handoff and presentation isolation on restore."""
++from copy import deepcopy
++from datetime import datetime, timedelta
++import json
++import os
++from pathlib import Path
++import sqlite3
++import stat
++import subprocess
++import sys
++import tempfile
++import unittest
++from unittest.mock import patch
++from urllib.parse import parse_qs, urlsplit
++
++from ares_wxbot.collector import database
++from ares_wxbot.config import load_settings
++from ares_wxbot.live import NWSClient, poll_cycle
++from ares_wxbot.nws import utc
++from ares_wxbot.presentation import approval_ids, initialize, muted
++from ares_wxbot.recovery import page_outbox
++import test_live
++import test_presentation
++
++ROOT = Path(__file__).resolve().parents[1]
++SCENARIO = ROOT / "tests" / "fixtures" / "expiry-during-outage.json"
++
++
++class RecoveryTest(unittest.TestCase):
++    def setUp(self):
++        temp = tempfile.TemporaryDirectory()
++        self.addCleanup(temp.cleanup)
++        self.directory = Path(temp.name)
++        self.active = self.directory / "exercise.sqlite3"
++        self.config = ROOT / "config.example.yaml"
++
++    def invoke(self, path, *args, expected=0):
++        command = [sys.executable, "-m", "ares_wxbot", "--config", str(self.config),
++                   "--db", str(path), *map(str, args)]
++        result = subprocess.run(command, cwd=ROOT, env={**os.environ, "PYTHONPATH": str(ROOT / "src")},
++                                capture_output=True, text=True, timeout=10)
++        self.assertEqual(result.returncode, expected, result.stderr)
++        return [json.loads(line) for line in result.stdout.splitlines()] if expected == 0 else result.stderr
++
++    def fixture(self, name, entries):
++        file = self.directory / name
++        file.write_text(json.dumps(entries))
++        return file
++
++    def test_pages_resume_and_restore_rejects_divergent_cursor(self):
++        timeline = json.loads(SCENARIO.read_text())
++        initial = self.fixture("initial.json", timeline[:2])
++        self.invoke(self.active, "replay", initial)
++        snapshot_path = self.directory / "saved.sqlite3"
++        saved = self.invoke(self.active, "backup", snapshot_path)[0]
++        self.assertEqual(stat.S_IMODE(snapshot_path.stat().st_mode), 0o600)
++        self.invoke(self.active, "replay", self.fixture("later.json", timeline[2:]))
++        full = self.invoke(self.active, "events")
++        collected, cursor, more = [], None, True
++        while more:
++            args = [] if cursor is None else ["--after", cursor]
++            page = self.invoke(self.active, "backfill", "--limit", 2, *args)[0]
++            collected.extend(page["events"])
++            cursor, more = page["next_cursor"], page["has_more"]
++        self.assertEqual(collected, full)
++        self.assertEqual(self.invoke(self.active, "backfill", "--after", cursor)[0],
++                         {"events": [], "next_cursor": cursor, "has_more": False})
++
++        restored = self.directory / "restored.sqlite3"
++        report = self.invoke(restored, "restore", snapshot_path)[0]
++        self.assertEqual(report["next_cursor"], saved["next_cursor"])
++        self.assertEqual(self.invoke(restored, "events"), full[:saved["events"]])
++        self.assertIn("absent from this database",
++                      self.invoke(restored, "backfill", "--after", cursor, expected=1))
++        self.invoke(restored, "replay", self.fixture("restored-later.json", timeline[2:]))
++        self.assertIn("absent from this database",
++                      self.invoke(restored, "backfill", "--after", cursor, expected=1))
++
++    def test_outbox_byte_limit_still_advances_past_large_record(self):
++        self.invoke(self.active, "replay", SCENARIO)
++        with database(self.active, load_settings(self.config), write=False) as db:
++            with patch("ares_wxbot.recovery.PAGE_BYTES", 1):
++                first = page_outbox(db, None, 100)
++                second = page_outbox(db, first["next_cursor"], 100)
++            self.assertEqual(len(first["events"]), 1)
++            self.assertEqual(len(second["events"]), 1)
++            self.assertTrue(first["has_more"])
++            self.assertNotEqual(first["next_cursor"], second["next_cursor"])
++
++    def test_expanded_live_profile_polls_both_county_and_forecast_zones(self):
++        path = self.directory / "expanded.yaml"
++        sample = self.config.read_text().replace('county_fips: ["21227"]', 'county_fips: ["21227", "21213"]')
++        sample = sample.replace('"21227": ["KYC227", "KYZ071"]',
++                                '"21227": ["KYC227", "KYZ071"]\n    "21213": ["KYC213", "KYZ072"]')
++        sample = sample.replace('exercise_mode: true', 'exercise_mode: false')
++        sample = sample.replace('live_fetch_enabled: false', 'live_fetch_enabled: true')
++        path.write_text(sample.replace("REPLACE_WITH_OPERATOR_CONTACT", "(WxBot Test, ops@localhost.test)"))
++        settings = load_settings(path)
++        issue = test_live.feature("simpson", "2026-12-16T19:00:00Z")
++        issue["properties"]["geocode"]["UGC"] = ["KYZ072"]
++        batch = test_live.collection(issue)
++        opener = test_live.FakeOpener(batch, batch)
++        live_db = self.directory / "expanded.sqlite3"
++        with database(live_db, settings, write=True):
++            pass
++        result, _ = poll_cycle(live_db, settings, NWSClient(settings.live, opener), lambda: test_live.NOW)
++        expected = ["KYC213,KYC227,KYZ071,KYZ072"]
++        self.assertTrue(all(parse_qs(urlsplit(request.full_url).query)["zone"] == expected
++                            for request, _ in opener.requests))
++        self.assertEqual(result["alerts"][0]["event"]["area"]["county_fips"], ["21213"])
++
++    def test_backup_uses_committed_snapshot_and_does_not_overwrite(self):
++        self.invoke(self.active, "replay", SCENARIO)
++        expected = self.invoke(self.active, "events")
++        saved = self.directory / "saved.sqlite3"
++        with sqlite3.connect(self.active) as writer:
++            writer.execute("PRAGMA journal_mode=WAL").fetchone()
++            writer.execute("INSERT INTO outbox (event_id, envelope) VALUES (?, ?)", ("uncommitted", "{}"))
++            self.invoke(self.active, "backup", saved)
++            writer.rollback()
++        self.assertEqual(self.invoke(saved, "events"), expected)
++        original = saved.read_bytes()
++        self.assertIn("Choose a new SQLite destination",
++                      self.invoke(self.active, "backup", saved, expected=1))
++        self.assertEqual(saved.read_bytes(), original)
++        self.assertIn("Choose a new SQLite destination",
++                      self.invoke(self.active, "restore", saved, expected=1))
++        broken = self.directory / "broken.sqlite3"
++        broken.write_text("invalid database")
++        broken.chmod(0o600)
++        final = self.directory / "failed.sqlite3"
++        self.assertIn("file is not a database", self.invoke(final, "restore", broken, expected=1))
++        self.assertFalse(final.exists())
++        self.assertEqual(list(self.directory.glob(".wxbot-snapshot-*")), [])
++
++    def test_restoring_live_data_mutes_speech_and_withdraws_approvals(self):
++        live = test_presentation.PresentationTest()
++        live.setUp()
++        self.addCleanup(live.doCleanups)
++        self.config = live.case.config
++        key = live.key
++        live.command("approve", key)
++        live.command("unmute")
++        with database(live.case.db, live.settings, write=True) as db:
++            initialize(db)
++            db.execute("INSERT INTO speech_claims VALUES (?, ?)", (key, utc(live.now.isoformat())))
++        saved = self.directory / "live-saved.sqlite3"
++        restored = self.directory / "live-restored.sqlite3"
++        self.invoke(live.case.db, "backup", saved)
++        self.invoke(restored, "restore", saved)
++        self.assertEqual(self.invoke(restored, "events"), self.invoke(live.case.db, "events"))
++        with database(restored, live.settings, write=False) as db:
++            self.assertTrue(muted(db))
++            self.assertEqual(approval_ids(db), set())
++            self.assertEqual(db.execute("SELECT event_id FROM speech_claims").fetchone()[0], key)
++        with database(live.case.db, live.settings, write=False) as db:
++            self.assertFalse(muted(db))
++            self.assertEqual(approval_ids(db), {key})
++        self.config = ROOT / "config.example.yaml"
++        self.assertIn("separate database", self.invoke(self.directory / "mixed.sqlite3",
++                                                      "restore", saved, expected=1))
++
++    def test_24h_logical_clock_after_outage_and_restart(self):
++        timeline = json.loads(SCENARIO.read_text())
++        self.invoke(self.active, "replay", self.fixture("first.json", timeline[:5]))
++        self.assertEqual(self.invoke(self.active, "status")[0]["source"]["freshness"], "stale")
++        result = self.invoke(self.active, "replay", self.fixture("restart.json", timeline[5:]))
++        self.assertEqual(result[-1]["source"]["state"], "ok")
++        last = datetime.fromisoformat(timeline[-1]["at"])
++        ticks = [{"at": (last + timedelta(hours=hour)).isoformat(), "kind": "tick"} for hour in range(1, 24)]
++        replay = deepcopy(timeline[0])
++        replay["at"] = (last + timedelta(hours=24)).isoformat()
++        ticks.append(replay)
++        final = self.invoke(self.active, "replay", self.fixture("overnight.json", ticks))[-1]
++        self.assertEqual(final["counts"]["duplicates"], 1)
++        self.assertEqual(final["alerts"][0]["state"], "expired")
++        self.assertEqual(sum(row["event_type"] == "weather.alert" for row in self.invoke(self.active, "events")), 1)
++
++
++if __name__ == "__main__":
++    unittest.main()

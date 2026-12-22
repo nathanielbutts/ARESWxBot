@@ -1,0 +1,1077 @@
+diff --git a/README.md b/README.md
+index b69fbb0995a8b508c289e3353e2cc5912043eea0..5910ae596c8e903b012a8249077bb9d9bab36da7 100644
+--- a/README.md
++++ b/README.md
+@@ -2,7 +2,7 @@
+ 
+ **Weather collection, official alert display and automated weather presentation**
+ 
+-Status: Phase 1 exercise collector (0.1.0). See the [design review](docs/PHASE_0.md) and [acceptance results](docs/ACCEPTANCE_CRITERIA.md).
++Status: Phase 1 NWS collector and offline exercises (0.2.0). See the [design review](docs/PHASE_0.md) and [acceptance results](docs/ACCEPTANCE_CRITERIA.md).
+ 
+ Collect, normalize and present authoritative regional weather information with clear freshness and provenance. Start with Warren County, Kentucky, then expand to configurable county groups.
+ 
+@@ -44,17 +44,36 @@ python -m ares_wxbot --db data/outage/events.sqlite3 status --at 2026-12-16T19:1
+ 
+ Replay steps supply the exercise clock. `status` uses the last recorded step time unless you use `--at` to advance it. Use a new database path to replay the full scenario again from its beginning. An empty snapshot refreshes source health without canceling a warning. A failed poll preserves the last success, and a missed freshness threshold appears as `stale`.
+ 
++## Poll NWS for Warren County
++
++Use the same virtual environment as the offline exercise. Copy the example to the Git-ignored local configuration file. If `config.local.yaml` already exists, edit it directly.
++
++```bash
++cp -n config.example.yaml config.local.yaml
++```
++
++Set `runtime.exercise_mode` to `false` and `weather.live_fetch_enabled` to `true`. Set `weather.contact_user_agent` to your application name and a real contact email or HTTPS URL you are comfortable sending to NWS. The default Warren County profile queries county UGC `KYC227` and public forecast UGC `KYZ071`. The first poll reads the active feed and the previous 24 hours of matching products. [NWS API documentation](https://www.weather.gov/documentation/services-web-api) · [NWS Louisville zone table](https://www.weather.gov/media/jkl/AOPweb.pdf)
++
++```bash
++PYTHONPATH=src python -m ares_wxbot --config config.local.yaml poll --once
++PYTHONPATH=src python -m ares_wxbot --config config.local.yaml status | python -m json.tool
++```
++
++Check `source.state` and `source.last_success_at` first. A complete successful fetch sets the source state to `ok`; an empty response reports zero products. `nws_active_feed.products` contains the last complete active response, including products whose prior CAP messages are unavailable locally. The separate `alerts` projection tracks resolved issue, update, cancellation and expiry chains. Expiry is the age of an NWS message, and an empty or stale feed provides no all-clear. `history_gap` stays true if an outage exceeded the configured catch-up window.
++
++For continuous foreground polling, drop `--once` and stop the process with Ctrl+C. The default interval is 60 seconds. The poller backs off after failures, honors `Retry-After`, and retains cached records. `poll --once` returns 2 on a failed fetch or reconciliation and 1 for a configuration or storage error. `status` works offline, and computes live freshness and expiry using the system clock. This CLI provides private output and keeps the live database at `data/live/events.sqlite3`, separate from exercises.
++
+ ## Verify and roll back
+ 
+ ```bash
+ (cd shared && sha256sum -c SHA256SUMS)
+ python tests/validate_events.py
+-python -m unittest discover -s tests -v
++PYTHONPATH=src python -m unittest discover -s tests -v
+ ```
+ 
+-Install dependencies while connected or prepare an offline wheelhouse for your platform. Replay and status run with networking disabled. Live polling, history reconciliation and zone mapping remain open. The [fixture guide](tests/fixtures/) describes the supported replay input.
++Install dependencies while connected or prepare an offline wheelhouse for your platform. Replay, status and the test suite run with networking disabled. The live adapter tests use synthetic HTTP responses. The first end-to-end NWS connectivity check is done with `poll --once`. The [fixture guide](tests/fixtures/) describes the supported replay input.
+ 
+-This is the first WxBot database format. Stop any local collector commands before copying the SQLite database to a private backup. To roll back to Phase 0, return to the Phase 0 code and retain the exercise database outside your Git changes for later inspection.
++Stop the collector before copying a SQLite database to a private backup. For rollback to the offline Phase 1 build, use that code with the exercise configuration and database. Keep the live database for later inspection.
+ 
+ ## Project organization
+ ```text
+diff --git a/config.example.yaml b/config.example.yaml
+index 27f21038903b69adf6437f155c9d13824c004eb0..ddb86766bb8c534f1da7dbc3f4d0b3a590f85d1b 100644
+--- a/config.example.yaml
++++ b/config.example.yaml
+@@ -1,16 +1,19 @@
+-# The exercise CLI consumes the profile, database path and staleness settings.
++# The checked-in profile runs offline exercises. See README.md for live opt-in.
+ bot: ARESWxBot
+ instance_id: ares-wxbot-warren-01
+ area:
+   area_id: us-ky-warren
+   label: Warren County, Kentucky
+   county_fips: ["21227"]
++  nws_zones:
++    "21227": ["KYC227", "KYZ071"]
+   timezone: America/Chicago
+ runtime:
+   exercise_mode: true
+   offline_first: true
+   data_dir: ./data
+   database: ./data/exercise/events.sqlite3
++  live_database: ./data/live/events.sqlite3
+   disk_limit_mb: 2048
+   health_interval_seconds: 30
+   public_output_enabled: false
+@@ -28,6 +31,7 @@ mqtt:
+ weather:
+   live_fetch_enabled: false
+   poll_interval_seconds: 60
++  history_hours: 24
+   stale_after_seconds: 300
+   contact_user_agent: "REPLACE_WITH_OPERATOR_CONTACT"
+   radar_enabled: false
+diff --git a/docs/ACCEPTANCE_CRITERIA.md b/docs/ACCEPTANCE_CRITERIA.md
+index 17dec312b73a92415a6f8dbb9fb8cee3d4f0f675..66997a5d8728bd405ac4450be2ed961267a627a8 100644
+--- a/docs/ACCEPTANCE_CRITERIA.md
++++ b/docs/ACCEPTANCE_CRITERIA.md
+@@ -15,7 +15,11 @@ The shared validator and four CLI integration tests passed on Linux x86-64, Pyth
+ | Malformed and conflicting input | A malformed snapshot and changed content under an existing ID preserved both the cached alert and last successful fetch time. |
+ | Sibling handoff | ARESemcommBot imported nine exercise envelopes from the cancellation replay. A second import recognized all nine as duplicates. |
+ 
+-Live NWS retrieval, history backfill, zone mapping, Raspberry Pi measurements and operational gates remain open.
++## Phase 1 live adapter results
++
++Five tests with simulated HTTP passed in the same isolated environment. They covered Warren County UGC query parameters, request headers, pagination, duplicate records across collections, profile isolation, HTTP 429 and 503, timeouts, malformed JSON, cached status, cancellation via history, and a persistent backfill-gap marker.
++
++A successful request to the public NWS endpoint remains to be verified from a connected host. Polygon intersection, complete VTEC interpretation, Raspberry Pi measurements and operational gates remain open.
+ 
+ ## Project-specific gates
+ - Inject HTTP timeout, malformed JSON, 429/5xx and no network: preserve prior cache, show stale age, back off, and recover.
+diff --git a/docs/ARCHITECTURE.md b/docs/ARCHITECTURE.md
+index 0e655f46bf0a1b0f8d7f312494c3284a017be295..61f0c3bb5b7a54ae49abaf04e83d27d2648cd108 100644
+--- a/docs/ARCHITECTURE.md
++++ b/docs/ARCHITECTURE.md
+@@ -17,6 +17,13 @@ NWS/NOAA/USGS/local sensors → adapters → normalize + deduplicate + lifecycle
+ - Failed or malformed polls preserve the last good fetch time. A complete empty snapshot refreshes health and leaves current alert states intact. The CLI distinguishes stale, fresh and unknown feed freshness from the state of any alert. Output from fixtures is exercise-only, internal and unverified. Unknown provider status remains visible for review without affecting alert state.
+ - SQLite uses one transaction per step and serializes writers. The database is bound to the configured instance, area ID, and county list. Phase 1 tests use Linux and temporary private databases. Production acquisition, interval scheduling, performance measurements and retention remain future work.
+ 
++## Phase 1 live NWS adapter
++
++- The opt-in collector requests GeoJSON from the NWS Alerts endpoint for configured county and public forecast UGCs. Each cycle reads active products and a bounded historical window, with a ten-minute overlap behind the last complete poll. Both collections must be retrieved and validated before advancing the watermark or replacing the cached active products. Pagination follows the NWS origin within page, response size and time budgets. A persistent history-gap indicator records an outage longer than the lookback window. [NWS API reference](https://www.weather.gov/documentation/services-web-api)
++- County evidence comes from SAME and configured UGCs. Conflicting scope stays in review. Explicit CAP cancellations and county-matched updates with only a P-VTEC CAN action can terminate linked chains. Mixed VTEC cancellations require review. CAP product expiry ages the stored message. It does not establish the end of the hazard. [NWS CAP training](https://www.weather.gov/media/wrn/calendar/2023NWS-CAP-User-Training.pdf) · [NWS VTEC directive](https://www.weather.gov/media/directives/010_pdfs/pd01017003curr.pdf)
++- Actual NWS messages from the HTTPS adapter carry `official_source` and their product URL. Description and available instruction text are preserved. Tests and exercise messages stay outside the live database. Live and exercise profiles have separate SQLite identities and default paths. Committed events use the same wire contract.
++- One foreground writer polls per live database. Failed fetches preserve cache and last success. The scheduler backs off and honors a provider retry delay. Health and expiry continue to age offline. The active response is retained alongside the lifecycle projection to show current products with unavailable earlier messages. Polygon-to-county intersection, full VTEC reconciliation, retention and service management remain future work.
++
+ ## Shared platform
+ - Linux Mint/Debian; Python 3.11+ proposed baseline. Python virtualenv, pinned dependencies after validation, pytest, JSON Schema validation. Separate non-root systemd service user per bot, config in /etc/ares-bots/<bot>/, writable data in /var/lib/ares-bots/<bot>/, logs via journald. No automatic install or service activation in this package.
+ - FastAPI local dashboard/API (bind loopback by default), SQLite WAL with single writer or serialized writes; transactions, backups via SQLite backup API; configurable retention and disk quotas. MQTT via Mosquitto optional. Serve local assets; map layers cached or bundled where licensed. Use HTTPS/authenticated reverse proxy for remote access.
+diff --git a/docs/ROADMAP.md b/docs/ROADMAP.md
+index 0bee942e4b1d081a3c44dcb2d6e9668452b00ee6..042eefa93c59afab3a528e7be1f240b44ddf1158 100644
+--- a/docs/ROADMAP.md
++++ b/docs/ROADMAP.md
+@@ -1,6 +1,6 @@
+ # ARESWxBot — Phased roadmap
+ 
+-The Phase 0 baseline is in place. Phase 1 has an offline collector and CLI for NWS-shaped exercise data. Live polling and history reconciliation remain open within Phase 1. Phases 2 through 5 are planned. See the [design review](PHASE_0.md) and [acceptance results](ACCEPTANCE_CRITERIA.md). Dates and effort are intentionally uncommitted until equipment and resource availability are known. Every phase ends with a testable gate and updated documentation. A failure stops the release and is investigated before progression.
++The Phase 0 baseline is in place. Phase 1 includes the offline collector, an opt-in NWS poller, and bounded recent-history reconciliation. Simulated HTTP and offline replay gates passed. A successful poll against the real endpoint remains to be verified. Phases 2 through 5 are planned. See the [design review](PHASE_0.md) and [acceptance results](ACCEPTANCE_CRITERIA.md). Dates and effort are intentionally uncommitted until equipment and resource availability are known. Every phase ends with a testable gate and updated documentation. A failure stops the release and is investigated before progression.
+ 
+ | Phase | Milestone | Deliverables | Exit gate |
+ |---|---|---|---|
+@@ -11,8 +11,8 @@ The Phase 0 baseline is in place. Phase 1 has an offline collector and CLI for N
+ | 4 | Audio and presentation | TTS, approved public view, local OBS source | Exercise cannot enter live stream; official wording unchanged; repeated revision spoken once; operator mute works. |
+ | 5 | Resilience & expansion | Weather radio, additional configured counties, outbox/backfill, deployment | 24-hour unattended fixture/field soak, outage and restart recover without duplicate notifications; backup restore demonstrated. |
+ 
+-## Phase 1 exercise baseline
+-Run the [local example](../README.md#run-a-local-exercise) to verify issue, update, cancel, expiry, duplicate handling and source recovery before adding live acquisition.
++## Phase 1 verification
++Run the [local example](../README.md#run-a-local-exercise) to check replay. Use [one live poll](../README.md#poll-nws-for-warren-county) to verify connectivity and the configured county and public zone filters.
+ 
+ ## Definition of done
+ - Demonstrate milestone tests; record platform, versions, fixture data and actual outcomes.
+diff --git a/src/ares_wxbot/__init__.py b/src/ares_wxbot/__init__.py
+index 3bd04920b4e7c474d7a335a91e2ad56c79abd7f7..4fc0e865dd44e1b9631c54ec488dc5ff85dab14e 100644
+--- a/src/ares_wxbot/__init__.py
++++ b/src/ares_wxbot/__init__.py
+@@ -1,3 +1,3 @@
+-"""ARESWxBot offline alert exercises."""
++"""ARESWxBot alert ingestion and replay."""
+ 
+-__version__ = "0.1.0"
++__version__ = "0.2.0"
+diff --git a/src/ares_wxbot/__main__.py b/src/ares_wxbot/__main__.py
+index 1f2f12ed60da2bf0c55c4a3fbe44a90d611b0182..847860e7caa03feedca8f57df14b3f36764b1b4e 100644
+--- a/src/ares_wxbot/__main__.py
++++ b/src/ares_wxbot/__main__.py
+@@ -1,4 +1,4 @@
+-"""Run replay, inspect state and retrieve committed exercise events."""
++"""Replay exercises, poll NWS and retrieve committed events."""
+ import argparse
+ import json
+ import os
+@@ -13,6 +13,7 @@ import yaml
+ from . import __version__
+ from .collector import apply_step, database, snapshot
+ from .config import load_settings
++from .live import now_utc, run_poller
+ from .nws import utc
+ 
+ MAX_REPLAY_BYTES = 16 * 1024 * 1024
+@@ -48,27 +49,35 @@ def replay_steps(path):
+ 
+ 
+ def emit(value):
+-    print(json.dumps(value, ensure_ascii=True, allow_nan=False))
++    print(json.dumps(value, ensure_ascii=True, allow_nan=False), flush=True)
+ 
+ 
+ def main():
+     os.umask(0o077)
+-    parser = argparse.ArgumentParser(description="ARESWxBot private offline alert exercises")
++    parser = argparse.ArgumentParser(description="ARESWxBot private alert collector")
+     parser.add_argument("--version", action="version", version=f"ARESWxBot {__version__}")
+     parser.add_argument("--config", type=Path, default=Path("config.example.yaml"))
+-    parser.add_argument("--db", type=Path, help="Override the configured exercise database")
++    parser.add_argument("--db", type=Path, help="Override the configured database")
+     commands = parser.add_subparsers(dest="command", required=True)
+     replay = commands.add_parser("replay", help="Replay a local JSON file using its UTC clock")
+     replay.add_argument("fixture", type=Path)
+-    status = commands.add_parser("status", help="Show exercise alerts and source health")
++    poll = commands.add_parser("poll", help="Fetch NWS alerts with a live-enabled profile")
++    poll.add_argument("--once", action="store_true", help="Fetch one reconciliation cycle and exit")
++    status = commands.add_parser("status", help="Show alerts and source health")
+     status.add_argument("--at", help="Advance the exercise clock to an ISO timestamp")
+-    commands.add_parser("events", help="Read committed exercise events as JSON Lines")
++    commands.add_parser("events", help="Read committed events as JSON Lines")
+     args = parser.parse_args()
+ 
+     try:
+         settings = load_settings(args.config)
+         path = args.db if args.db is not None else settings.database
++        if args.command == "poll":
++            if settings.live is None:
++                raise ValueError("NWS polling requires a live-enabled profile.")
++            return run_poller(path, settings, args.once, emit)
+         if args.command == "replay":
++            if settings.live:
++                raise ValueError("Fixture replay requires an exercise profile.")
+             for at, kind, data in replay_steps(args.fixture):
+                 with database(path, settings, write=True) as db:
+                     counts = apply_step(db, settings, at, kind, data)
+@@ -77,10 +86,13 @@ def main():
+                     del alert["event"]
+                 emit({"step": kind, "counts": counts, **result})
+         elif args.command == "status":
++            if settings.live and args.at is not None:
++                raise ValueError("--at is only available for the exercise clock.")
++            wall_time = utc(now_utc().isoformat()) if settings.live else None
+             with database(path, settings, write=args.at is not None) as db:
+                 if args.at is not None:
+                     apply_step(db, settings, utc(args.at), "tick")
+-                result = snapshot(db, settings)
++                result = snapshot(db, settings, wall_time=wall_time)
+             emit(result)
+         else:
+             with database(path, settings, write=False) as db:
+diff --git a/src/ares_wxbot/collector.py b/src/ares_wxbot/collector.py
+index eaf445379cbe58210abed177ded1769bf2cd280d..a1422f26fa514f418b194463d2171533232df9d5 100644
+--- a/src/ares_wxbot/collector.py
++++ b/src/ares_wxbot/collector.py
+@@ -1,4 +1,4 @@
+-"""Transactional exercise collector, provider revision graph and local outbox."""
++"""Transactional collector, provider revision graph and local outbox."""
+ from contextlib import closing, contextmanager
+ from datetime import datetime
+ from hashlib import sha256
+@@ -69,7 +69,10 @@ def database(path, settings, *, write):
+         else:
+             os.close(descriptor)
+     private(path, stat.S_ISREG)
+-    profile = encoded([settings.instance, settings.area, settings.counties])
++    identity = [settings.instance, settings.area, settings.counties]
++    if settings.live:
++        identity.extend(["live", settings.live.zones])
++    profile = encoded(identity)
+     mode = "rw" if write else "ro"
+     with closing(sqlite3.connect(f"{path.absolute().as_uri()}?mode={mode}", uri=True)) as db, db:
+         db.row_factory = sqlite3.Row
+@@ -82,19 +85,26 @@ def database(path, settings, *, write):
+                 raise ValueError("Database already belongs to another application.")
+             for statement in TABLES:
+                 db.execute(statement)
++            if settings.live:
++                db.execute("""CREATE TABLE live_snapshot (
++                    singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
++                    active_ids TEXT NOT NULL, history_start TEXT NOT NULL, history_gap INTEGER NOT NULL
++                )""")
+             db.execute("INSERT INTO profile VALUES (?)", (profile,))
+             db.execute(f"PRAGMA application_id = {APPLICATION_ID}")
+             db.execute("PRAGMA user_version = 1")
+         elif (application, version) != (APPLICATION_ID, 1):
+             raise ValueError("Unsupported ARESWxBot database format.")
+         elif db.execute("SELECT settings FROM profile").fetchone()[0] != profile:
+-            raise ValueError("Use a separate database for this instance and county profile.")
++            raise ValueError("Use a separate database for this mode, instance and county profile.")
+         yield db
+ 
+ 
+ def envelope(settings, kind, occurred, recorded, payload, *, source_id=None,
+              counties=(), geometry=None, supersedes=None):
+-    source = {"bot": "ARESWxBot", "instance_id": settings.instance, "origin": "nws-exercise-fixture"}
++    exercise = settings.live is None
++    origin = "nws-exercise-fixture" if exercise else "nws-api"
++    source = {"bot": "ARESWxBot", "instance_id": settings.instance, "origin": origin}
+     if source_id is not None:
+         source["origin_id"] = source_id
+     area = {"area_id": settings.area, "label": settings.label,
+@@ -103,9 +113,10 @@ def envelope(settings, kind, occurred, recorded, payload, *, source_id=None,
+         area["county_fips"] = counties
+     if geometry is not None:
+         area["geometry"] = geometry
++    verification = "official_source" if not exercise and kind == "weather.alert" else "unverified"
+     event = {"schema_version": "1.0.0", "event_id": str(uuid4()), "event_type": kind,
+              "occurred_at": occurred, "recorded_at": recorded, "source": source, "area": area,
+-             "verification": "unverified", "visibility": "internal", "is_exercise": True,
++             "verification": verification, "visibility": "internal", "is_exercise": exercise,
+              "payload": payload}
+     if supersedes is not None:
+         event["supersedes"] = supersedes
+@@ -122,6 +133,11 @@ def store_poll(db, revisions, now, settings):
+     counts = {"inserted": 0, "duplicates": 0, "conflicts": 0}
+     for revision in revisions:
+         digest = sha256(revision.raw.encode()).hexdigest()
++        if settings.live:
++            # GeoJSON wrappers can differ between the active and historical collections.
++            feature = json.loads(revision.raw)
++            content = [feature.get("geometry"), feature["properties"]]
++            digest = sha256(encoded(content).encode()).hexdigest()
+         previous = db.execute("SELECT digest FROM revisions WHERE id = ?", (revision.identity,)).fetchone()
+         if previous:
+             if previous["digest"] == digest:
+@@ -150,7 +166,7 @@ def store_poll(db, revisions, now, settings):
+     return counts
+ 
+ 
+-def revision_graph(db):
++def revision_graph(db, live=False):
+     rows = db.execute("SELECT id, sent, scope, envelope FROM revisions ORDER BY sent, id")
+     revisions = {row["id"]: (row["sent"], row["scope"], json.loads(row["envelope"])["payload"])
+                  for row in rows}
+@@ -171,12 +187,14 @@ def revision_graph(db):
+             reasons.append("nonpreceding_reference")
+         if payload["status"] == "unknown":
+             reasons.append("unknown_status")
++        elif scope in ("geography_conflict", "ambiguous_cancel"):
++            reasons.append(scope)
+         elif action == "issue" and scope == "matched":
+             ancestors[identity] = {identity}
+             heads[identity] = identity
+         elif action == "issue" and scope == "unknown":
+             reasons.append("unknown_scope")
+-        elif action == "cancel" and roots and not invalid:
++        elif action == "cancel" and roots and not invalid and (not live or scope != "outside"):
+             ancestors[identity] = roots
+             for root in roots:
+                 canceled.setdefault(root, identity)
+@@ -193,8 +211,13 @@ def revision_graph(db):
+     return revisions, heads, canceled, review
+ 
+ 
+-def project(db, now):
+-    revisions, heads, canceled, _ = revision_graph(db)
++def project(db, now, settings):
++    revisions, heads, canceled, _ = revision_graph(db, settings.live is not None)
++    active_ids = set()
++    if settings.live:
++        latest = db.execute("SELECT active_ids FROM live_snapshot").fetchone()
++        if latest:
++            active_ids.update(json.loads(latest["active_ids"]))
+     previous = {row["root"]: row for row in db.execute("SELECT * FROM alerts")}
+     for root, head in heads.items():
+         sent, _, payload = revisions[head]
+@@ -204,7 +227,9 @@ def project(db, now):
+             revision, state = old["revision"], "canceled"
+         elif root in canceled:
+             revision, state = canceled[root], "canceled"
+-        elif expired_at is not None:
++        elif expired_at is not None and not (
++            head in active_ids and sent > revisions[old["revision"]][0]
++        ):
+             revision, state = old["revision"], "expired"
+         elif payload.get("expires_at") and payload["expires_at"] <= now:
+             revision, state, expired_at = head, "expired", now
+@@ -212,6 +237,7 @@ def project(db, now):
+             revision, state = head, "scheduled"
+         else:
+             revision, state = head, "active" if payload.get("expires_at") else "needs_review"
++            expired_at = None
+         db.execute(
+             """INSERT INTO alerts VALUES (?, ?, ?, ?)
+                ON CONFLICT(root) DO UPDATE SET revision=excluded.revision, state=excluded.state,
+@@ -229,9 +255,11 @@ def health(feed, at, stale_after):
+             "age_seconds": age, "last_failure": failure}
+ 
+ 
+-def snapshot(db, settings):
++def snapshot(db, settings, *, wall_time=None):
+     feed = db.execute("SELECT * FROM feed").fetchone()
+     at = feed["clock"] if feed else None
++    if wall_time is not None:
++        at = max(at or wall_time, wall_time)
+     result = health(feed, at, settings.stale_after)
+     alerts = []
+     for row in db.execute(
+@@ -239,27 +267,60 @@ def snapshot(db, settings):
+            JOIN revisions ON revisions.id = alerts.revision ORDER BY root"""
+     ):
+         event = json.loads(row["envelope"])
+-        alerts.append({"root": row["root"], "revision": row["revision"], "state": row["state"],
++        state = row["state"]
++        if wall_time is not None:
++            expires = event["payload"].get("expires_at")
++            if state in ("active", "scheduled") and expires and expires <= at:
++                state = "expired"
++            elif state == "scheduled" and event["payload"].get("effective_at", event["occurred_at"]) <= at:
++                state = "active" if expires else "needs_review"
++        alerts.append({"root": row["root"], "revision": row["revision"], "state": state,
+                        "expiry_recorded_at": row["expired_at"], "event": event})
+-    _, _, _, review = revision_graph(db)
+-    return {"exercise": True, "area_id": settings.area, "timezone": settings.zone.key,
++    _, _, _, review = revision_graph(db, settings.live is not None)
++    status = {"exercise": settings.live is None, "area_id": settings.area, "timezone": settings.zone.key,
+             "as_of": at,
+             "as_of_local": datetime.fromisoformat(at).astimezone(settings.zone).isoformat() if at else None,
+             "source": result, "alerts": alerts, "review": review}
++    if settings.live:
++        latest = db.execute("SELECT * FROM live_snapshot").fetchone()
++        products = []
++        if latest:
++            for identity in json.loads(latest["active_ids"]):
++                row = db.execute("SELECT envelope, scope FROM revisions WHERE id = ?", (identity,)).fetchone()
++                event = json.loads(row["envelope"])
++                expires = event["payload"].get("expires_at")
++                current = None if expires is None else expires > at
++                products.append({"county_scope": row["scope"], "product_unexpired": current, "event": event})
++        status["nws_active_feed"] = {
++            "products": products,
++            "history_start": latest["history_start"] if latest else None,
++            "history_gap": bool(latest["history_gap"]) if latest else None,
++        }
++    return status
+ 
+ 
+ def apply_step(db, settings, now, kind, data=None):
+     old = db.execute("SELECT * FROM feed").fetchone()
+     if old and now < old["clock"]:
+-        raise ValueError("Replay clock cannot move backwards. Use a new exercise database.")
++        if settings.live is None:
++            raise ValueError("Replay clock cannot move backwards. Use a new exercise database.")
++        now = old["clock"]
+     last = old["succeeded"] if old else None
+     failure = old["failure"] if old else None
+     counts = {"inserted": 0, "duplicates": 0, "conflicts": 0}
+-    if kind == "poll":
++    if kind == "poll" or kind == "live_poll":
+         try:
+-            revisions = parse_poll(data, settings.counties)
++            if kind == "live_poll":
++                active = parse_poll(data.active, settings.counties, settings.live)
++                history = parse_poll(data.history, settings.counties, settings.live)
++                revisions = sorted(
++                    (row for row in active + history if row.payload["status"] == "actual"),
++                    key=lambda row: (row.sent, row.identity),
++                )
++            else:
++                revisions = parse_poll(data, settings.counties)
+             if any(revision.sent > now for revision in revisions):
+-                raise ValueError("Provider sent time is later than the replay clock.")
++                raise ValueError("Provider sent time is later than the collector clock.")
+         except (ValueError, OverflowError) as error:
+             failure = str(error)
+         else:
+@@ -268,6 +329,15 @@ def apply_step(db, settings, now, kind, data=None):
+                 failure = "Conflicting content for a previously stored provider ID."
+             else:
+                 last, failure = now, None
++                if kind == "live_poll":
++                    ids = list(dict.fromkeys(row.identity for row in active if row.payload["status"] == "actual"))
++                    db.execute(
++                        """INSERT INTO live_snapshot VALUES (1, ?, ?, ?)
++                           ON CONFLICT(singleton) DO UPDATE SET active_ids=excluded.active_ids,
++                           history_start=excluded.history_start,
++                           history_gap=MAX(live_snapshot.history_gap, excluded.history_gap)""",
++                        (encoded(ids), data.history_start, data.history_gap),
++                    )
+     elif kind == "failure":
+         failure = data
+     elif kind != "tick":
+@@ -276,11 +346,13 @@ def apply_step(db, settings, now, kind, data=None):
+     fields = ("state", "freshness", "last_success_at", "last_failure")
+     previous = health(old, old["clock"], settings.stale_after) if old else None
+     if previous is None or any(current[key] != previous[key] for key in fields):
+-        payload = {"component": "nws-fixture", "state": current["state"],
+-                   "detail": f"Exercise feed freshness: {current['freshness']}."}
++        component = "nws-api" if settings.live else "nws-fixture"
++        prefix = "NWS" if settings.live else "Exercise"
++        payload = {"component": component, "state": current["state"],
++                   "detail": f"{prefix} feed freshness: {current['freshness']}."}
+         if last is not None:
+             payload["last_success_at"] = last
+         enqueue(db, envelope(settings, "system.health", now, now, payload))
+     db.execute("INSERT OR REPLACE INTO feed VALUES (1, ?, ?, ?)", (now, last, failure))
+-    project(db, now)
++    project(db, now, settings)
+     return counts
+diff --git a/src/ares_wxbot/config.py b/src/ares_wxbot/config.py
+index f52b137afd60a2f7fa2a056566ac227d9ce17d4b..743caeea34278732a19cd669005ab57c3ddfc79b 100644
+--- a/src/ares_wxbot/config.py
++++ b/src/ares_wxbot/config.py
+@@ -1,4 +1,4 @@
+-"""Settings consumed by the local exercise collector."""
++"""Settings for separately stored exercise and NWS profiles."""
+ from dataclasses import dataclass
+ from pathlib import Path
+ import re
+@@ -7,6 +7,14 @@ from zoneinfo import ZoneInfo
+ import yaml
+ 
+ 
++@dataclass(frozen=True)
++class LiveSettings:
++    zones: dict[str, tuple[str, ...]]
++    user_agent: str
++    interval: int
++    history_hours: int
++
++
+ @dataclass(frozen=True)
+ class Settings:
+     instance: str
+@@ -16,6 +24,7 @@ class Settings:
+     zone: ZoneInfo
+     stale_after: int
+     database: Path
++    live: LiveSettings | None = None
+ 
+ 
+ def load_settings(path):
+@@ -27,17 +36,20 @@ def load_settings(path):
+     area = config.get("area")
+     if not all(isinstance(section, dict) for section in (runtime, weather, area)):
+         raise ValueError("Configuration requires runtime, weather and area sections.")
+-    if config.get("bot") != "ARESWxBot" or runtime.get("exercise_mode") is not True:
+-        raise ValueError("This collector requires the ARESWxBot exercise profile.")
+-    if weather.get("live_fetch_enabled") is not False:
+-        raise ValueError("This collector requires weather.live_fetch_enabled: false.")
++    exercise, enabled = runtime.get("exercise_mode"), weather.get("live_fetch_enabled")
++    if config.get("bot") != "ARESWxBot":
++        raise ValueError("Configuration bot must be ARESWxBot.")
++    if type(exercise) is not bool or type(enabled) is not bool or exercise == enabled:
++        raise ValueError("Choose exercise_mode: true with live_fetch_enabled: false, or the reverse.")
+     counties = area.get("county_fips")
+     if not isinstance(counties, list) or not counties or any(
+         not isinstance(code, str) or re.fullmatch(r"[0-9]{5}", code) is None for code in counties
+     ):
+         raise ValueError("area.county_fips must contain quoted five-digit county codes.")
++    live = None if exercise else load_live_settings(area, weather, set(counties))
++    database_key = "database" if exercise else "live_database"
+     values = (config.get("instance_id"), area.get("area_id"), area.get("label"),
+-              area.get("timezone"), runtime.get("database"))
++              area.get("timezone"), runtime.get(database_key))
+     if any(not isinstance(value, str) or not value.strip() for value in values):
+         raise ValueError("Supply the instance, area ID, label, timezone and database path.")
+     stale_after = weather.get("stale_after_seconds")
+@@ -45,4 +57,35 @@ def load_settings(path):
+         raise ValueError("weather.stale_after_seconds must be a positive integer.")
+     instance, area_id, label, zone, database = values
+     return Settings(instance, area_id, label, tuple(sorted(set(counties))), ZoneInfo(zone),
+-                    stale_after, Path(database))
++                    stale_after, Path(database), live)
++
++
++def load_live_settings(area, weather, counties):
++    mapping = area.get("nws_zones")
++    if not isinstance(mapping, dict) or set(mapping) != counties:
++        raise ValueError("Map each configured FIPS code to its county and public forecast UGCs in area.nws_zones.")
++    zones = {}
++    for county, codes in mapping.items():
++        if not isinstance(codes, list) or any(
++            not isinstance(code, str) or re.fullmatch(r"[A-Z]{2}[CZ][0-9]{3}", code) is None
++            for code in codes
++        ):
++            raise ValueError("NWS zone mappings must be lists of county or public forecast UGCs.")
++        county_codes = [code for code in codes if code[2] == "C"]
++        if len(county_codes) != 1 or county_codes[0][3:] != county[2:] or not any(
++            code[2] == "Z" and code[:2] == county_codes[0][:2] for code in codes
++        ):
++            raise ValueError("Each FIPS mapping requires its county UGC and a public forecast UGC.")
++        zones[county] = tuple(sorted(set(codes)))
++    agent = weather.get("contact_user_agent")
++    if (not isinstance(agent, str) or not agent.isascii() or not agent.isprintable()
++            or len(agent) > 240 or not re.search(r"@[^ @]+\.[^ @]+|https://[^ )]+", agent)
++            or "example.com" in agent.lower() or "replace" in agent.lower()):
++        raise ValueError("Set weather.contact_user_agent to an application name with a real contact email or HTTPS URL.")
++    interval = weather.get("poll_interval_seconds")
++    if type(interval) is not int or not 30 <= interval <= 3600:
++        raise ValueError("weather.poll_interval_seconds must be between 30 and 3600.")
++    history = weather.get("history_hours", 24)
++    if type(history) is not int or not 1 <= history <= 144:
++        raise ValueError("weather.history_hours must be between 1 and 144.")
++    return LiveSettings(zones, agent, interval, history)
+diff --git a/src/ares_wxbot/live.py b/src/ares_wxbot/live.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..927876417779f8a29621d22aef865113b0ff8721
+--- /dev/null
++++ b/src/ares_wxbot/live.py
+@@ -0,0 +1,205 @@
++"""Bounded NWS HTTPS polling and recent-history reconciliation."""
++from contextlib import contextmanager
++from dataclasses import dataclass
++from datetime import datetime, timedelta, timezone
++from email.utils import parsedate_to_datetime
++import fcntl
++from http.client import HTTPException
++import json
++import os
++from time import monotonic, sleep
++from urllib.error import HTTPError, URLError
++from urllib.parse import urlencode, urljoin, urlsplit
++from urllib.request import HTTPRedirectHandler, Request, build_opener
++
++from .collector import apply_step, database, snapshot
++from .nws import utc
++
++ORIGIN = "https://api.weather.gov"
++MAX_PAGES = 12
++MAX_BYTES = 16 * 1024 * 1024
++REQUEST_TIMEOUT = 10
++POLL_BUDGET = 45
++HISTORY_OVERLAP = timedelta(minutes=10)
++
++
++def now_utc():
++    return datetime.now(timezone.utc)
++
++
++class PollFailure(Exception):
++    def __init__(self, message, retry_after=0):
++        super().__init__(message)
++        self.retry_after = retry_after
++
++
++def alert_url(url):
++    target = urlsplit(url)
++    if (target.scheme != "https" or target.netloc != "api.weather.gov"
++            or target.path not in ("/alerts", "/alerts/active") or target.fragment):
++        raise PollFailure("NWS returned an unexpected alert URL.")
++    return url
++
++
++class NWSRedirect(HTTPRedirectHandler):
++    def redirect_request(self, request, fp, code, msg, headers, newurl):
++        return super().redirect_request(request, fp, code, msg, headers, alert_url(newurl))
++
++
++def retry_delay(value, now):
++    if not value:
++        return 0
++    if value.isascii() and value.isdecimal() and len(value) <= 10:
++        return int(value)
++    try:
++        date = parsedate_to_datetime(value)
++        if date.tzinfo is None:
++            date = date.replace(tzinfo=timezone.utc)
++        return max(0, (date - now).total_seconds())
++    except (TypeError, ValueError, OverflowError):
++        return 0
++
++
++@dataclass(frozen=True)
++class Poll:
++    active: dict
++    history: dict
++    history_start: str
++    history_gap: bool
++
++
++class NWSClient:
++    def __init__(self, live, opener=None):
++        self.live = live
++        self.opener = opener if opener is not None else build_opener(NWSRedirect())
++        self.zones = sorted({zone for codes in live.zones.values() for zone in codes})
++
++    def read_page(self, url, budget, deadline):
++        remaining = deadline - monotonic()
++        if remaining <= 0:
++            raise PollFailure("NWS poll exceeded its time budget.")
++        request = Request(alert_url(url), headers={
++            "User-Agent": self.live.user_agent, "Accept": "application/geo+json",
++        })
++        try:
++            with self.opener.open(request, timeout=min(REQUEST_TIMEOUT, remaining)) as response:
++                body = bytearray()
++                while True:
++                    chunk = response.read1(min(65536, budget - len(body) + 1))
++                    if not chunk:
++                        break
++                    body.extend(chunk)
++                    if len(body) > budget or monotonic() >= deadline:
++                        raise PollFailure("NWS poll exceeded its time or response size budget.")
++        except HTTPError as error:
++            try:
++                delay = retry_delay(error.headers.get("Retry-After"), now_utc())
++                raise PollFailure(f"NWS HTTP {error.code}.", delay) from None
++            finally:
++                error.close()
++        except (URLError, OSError, HTTPException) as error:
++            raise PollFailure(f"NWS request failed ({type(error).__name__}).") from None
++        try:
++            page = json.loads(body)
++        except (UnicodeError, ValueError, RecursionError):
++            raise PollFailure("NWS returned invalid JSON.") from None
++        if (not isinstance(page, dict) or page.get("type") != "FeatureCollection"
++                or not isinstance(page.get("features"), list)):
++            raise PollFailure("NWS returned an invalid alert collection.")
++        return page, len(body)
++
++    def collection(self, query, budget, deadline):
++        parameters = {"zone": ",".join(self.zones), "status": "actual", "limit": 100}
++        url = f"{ORIGIN}/alerts?{urlencode(parameters | query)}"
++        seen = set()
++        features = []
++        for _ in range(MAX_PAGES):
++            if url in seen:
++                raise PollFailure("NWS pagination repeated a page.")
++            seen.add(url)
++            page, used = self.read_page(url, budget, deadline)
++            budget -= used
++            features.extend(page["features"])
++            pagination = page.get("pagination")
++            if pagination is None or pagination == {}:
++                return {"type": "FeatureCollection", "features": features}, budget
++            next_url = pagination.get("next") if isinstance(pagination, dict) else None
++            if not isinstance(next_url, str) or not next_url:
++                raise PollFailure("NWS returned invalid pagination.")
++            url = alert_url(urljoin(url, next_url))
++        raise PollFailure("NWS collection exceeded its page limit.")
++
++    def poll(self, now, last_success):
++        earliest = now - timedelta(hours=self.live.history_hours)
++        start = earliest
++        gap = False
++        if last_success:
++            previous = datetime.fromisoformat(last_success)
++            gap = previous < earliest
++            start = min(now, max(earliest, previous - HISTORY_OVERLAP))
++        history_start = utc(start.isoformat())
++        deadline = monotonic() + POLL_BUDGET
++        history, budget = self.collection(
++            {"start": history_start, "end": utc(now.isoformat())}, MAX_BYTES, deadline,
++        )
++        active, _ = self.collection({"active": "true"}, budget, deadline)
++        return Poll(active, history, history_start, gap)
++
++
++def poll_cycle(path, settings, client, clock=now_utc):
++    with database(path, settings, write=False) as db:
++        feed = db.execute("SELECT succeeded FROM feed").fetchone()
++    previous = feed["succeeded"] if feed else None
++    delay = 0
++    try:
++        data = client.poll(clock(), previous)
++        kind = "live_poll"
++    except PollFailure as failure:
++        kind, data, delay = "failure", str(failure), failure.retry_after
++    with database(path, settings, write=True) as db:
++        counts = apply_step(db, settings, utc(clock().isoformat()), kind, data)
++        result = snapshot(db, settings)
++    return {"counts": counts, **result}, delay
++
++
++@contextmanager
++def polling_lock(path):
++    # The collector already checked that the parent directory is private.
++    fd = os.open(str(path) + ".poll.lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
++    try:
++        try:
++            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
++        except BlockingIOError:
++            raise ValueError("An NWS poller is already using this database.") from None
++        yield
++    finally:
++        os.close(fd)
++
++
++def run_poller(path, settings, once, emit):
++    with database(path, settings, write=True):
++        pass
++    with polling_lock(path):
++        client = NWSClient(settings.live)
++        interval = settings.live.interval
++        retry = interval
++        try:
++            while True:
++                result, retry_after = poll_cycle(path, settings, client)
++                emit(result)
++                failed = result["source"]["last_failure"] is not None
++                if once:
++                    return 2 if failed else 0
++                if failed:
++                    wait = max(retry, retry_after)
++                    retry = min(max(900, interval), retry * 2)
++                else:
++                    retry = interval
++                    wait = interval
++                resume = monotonic() + wait
++                while (remaining := resume - monotonic()) > 0:
++                    sleep(min(15, remaining))
++                    with database(path, settings, write=True) as db:
++                        apply_step(db, settings, utc(now_utc().isoformat()), "tick")
++        except KeyboardInterrupt:
++            return 0
+diff --git a/src/ares_wxbot/nws.py b/src/ares_wxbot/nws.py
+index 10d6703d32a38e98160147ee01215623b80d50a8..746f4cb5d00623da99c819783be0af6afe92c992 100644
+--- a/src/ares_wxbot/nws.py
++++ b/src/ares_wxbot/nws.py
+@@ -1,8 +1,9 @@
+-"""Normalize synthetic NWS alert GeoJSON features for private exercise replay."""
++"""Normalize NWS alert GeoJSON from separate exercise and official sources."""
+ from dataclasses import dataclass
+ from datetime import datetime, timezone
+ import json
+ import re
++from urllib.parse import quote
+ 
+ 
+ def utc(value):
+@@ -58,7 +59,7 @@ class Revision:
+     raw: str
+ 
+ 
+-def parse_feature(feature, counties):
++def parse_feature(feature, counties, live=None):
+     if not isinstance(feature, dict) or feature.get("type") != "Feature":
+         raise ValueError("Expected an alert GeoJSON Feature.")
+     props = feature.get("properties")
+@@ -67,7 +68,8 @@ def parse_feature(feature, counties):
+     identity = text(props.get("id"), "ID")
+     sent = utc(props.get("sent"))
+     status = text(props.get("status"), "status").lower()
+-    if status not in ("exercise", "test"):
++    accepted_statuses = ("exercise", "test") if live is None else ("actual", "exercise", "test")
++    if status not in accepted_statuses:
+         status = "unknown"
+     action = {"Alert": "issue", "Update": "update", "Cancel": "cancel"}.get(
+         text(props.get("messageType"), "messageType")
+@@ -78,15 +80,20 @@ def parse_feature(feature, counties):
+     if not isinstance(references, list) or any(not isinstance(ref, dict) for ref in references):
+         raise ValueError("Expected a list of alert references.")
+     predecessor_ids = list(dict.fromkeys(text(ref.get("identifier"), "reference ID") for ref in references))
+-    codes = props.get("geocode", {})
+-    codes = codes.get("SAME", []) if isinstance(codes, dict) else None
++    geocode = props.get("geocode", {})
++    codes = geocode.get("SAME", []) if isinstance(geocode, dict) else None
+     if not isinstance(codes, list) or any(
+         not isinstance(code, str) or re.fullmatch(r"[0-9]{6}", code) is None for code in codes
+     ):
+         raise ValueError("Invalid alert SAME codes.")
+     matched = tuple(sorted(set(counties).intersection(code[1:] for code in codes)))
+     scope = "matched" if matched else "outside" if codes else "unknown"
++    if live is not None:
++        matched, scope = live_scope(live.zones, geocode, matched, scope)
++        action, scope = live_action(props, action, scope)
+     description = text(props.get("description"), "description")
++    if live is not None and props.get("instruction"):
++        description += "\n\n" + text(props["instruction"], "instruction")
+     payload = {
+         "provider_alert_id": identity,
+         "event": text(props.get("event"), "event"),
+@@ -95,6 +102,8 @@ def parse_feature(feature, counties):
+         "official_text": description,
+         "references": predecessor_ids,
+     }
++    if live is not None:
++        payload["official_url"] = "https://api.weather.gov/alerts/" + quote(identity, safe=":.")
+     for field in ("severity", "urgency", "certainty"):
+         if props.get(field) is not None:
+             payload[field] = text(props[field], field)
+@@ -106,7 +115,36 @@ def parse_feature(feature, counties):
+     return Revision(identity, sent, scope, matched, polygon(feature.get("geometry")), payload, encoded(feature))
+ 
+ 
+-def parse_poll(snapshot, counties):
++def live_scope(mapping, geocode, same_counties, same_scope):
++    ugcs = geocode.get("UGC", [])
++    if not isinstance(ugcs, list) or any(not isinstance(code, str) for code in ugcs):
++        raise ValueError("Invalid alert UGC codes.")
++    via_ugc = {county for county, zones in mapping.items() if set(zones).intersection(ugcs)}
++    if same_scope == "outside" and via_ugc:
++        return (), "geography_conflict"
++    matched = tuple(sorted(set(same_counties) | via_ugc))
++    return matched, "matched" if matched else same_scope
++
++
++def live_action(props, action, scope):
++    if action != "update":
++        return action, scope
++    parameters = props.get("parameters") or {}
++    codes = parameters.get("VTEC", []) if isinstance(parameters, dict) else None
++    if not isinstance(codes, list) or any(not isinstance(code, str) for code in codes):
++        raise ValueError("Invalid alert VTEC parameters.")
++    actions = {match.group(1) for code in codes
++               if (match := re.match(r"^/[OTEX]\.([A-Z]{3})\.", code))}
++    if "CAN" not in actions:
++        return action, scope
++    if actions == {"CAN"} and scope == "matched":
++        return "cancel", scope
++    if scope == "outside":
++        return action, scope
++    return action, "ambiguous_cancel"
++
++
++def parse_poll(snapshot, counties, live=None):
+     if not isinstance(snapshot, dict) or snapshot.get("type") != "FeatureCollection":
+         raise ValueError("Expected an alert GeoJSON FeatureCollection.")
+     if snapshot.get("pagination") is not None and snapshot["pagination"] != {}:
+@@ -114,5 +152,5 @@ def parse_poll(snapshot, counties):
+     features = snapshot.get("features")
+     if not isinstance(features, list):
+         raise ValueError("Expected a list of alert features.")
+-    return sorted((parse_feature(item, counties) for item in features),
++    return sorted((parse_feature(item, counties, live) for item in features),
+                   key=lambda revision: (revision.sent, revision.identity))
+diff --git a/tests/test_live.py b/tests/test_live.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..328d0082f68eac042f07a5591e821540569ce980
+--- /dev/null
++++ b/tests/test_live.py
+@@ -0,0 +1,176 @@
++"""Cover the live adapter with representative NWS-shaped responses and no network."""
++from datetime import datetime
++from email.message import Message
++from io import BytesIO
++import json
++from pathlib import Path
++import tempfile
++import unittest
++from urllib.error import HTTPError, URLError
++from urllib.parse import parse_qs, urlsplit
++from zoneinfo import ZoneInfo
++
++from ares_wxbot.collector import database, snapshot
++from ares_wxbot.config import LiveSettings, Settings, load_settings
++from ares_wxbot.live import NWSClient, poll_cycle, retry_delay
++
++ROOT = Path(__file__).resolve().parents[1]
++NOW = datetime.fromisoformat("2026-12-16T19:01:00Z")
++
++
++def feature(name, sent, action="Alert", *, predecessor=None, vtec=(), status="Actual"):
++    identity = f"urn:oid:2.49.0.1.840.0.{name}"
++    references = [] if predecessor is None else [{"identifier": predecessor}]
++    return {
++        "type": "Feature", "id": f"https://api.weather.gov/alerts/{identity}", "geometry": None,
++        "properties": {
++            "id": identity, "sent": sent, "effective": sent, "expires": "2026-12-16T19:10:00Z",
++            "messageType": action, "status": status, "event": "Winter Weather Advisory",
++            "description": "Model description.\nProvider wording.", "instruction": "Model instruction.",
++            "references": references, "geocode": {"SAME": [], "UGC": ["KYZ071"]},
++            "parameters": {"VTEC": list(vtec)},
++        },
++    }
++
++
++def collection(*features, pagination=None):
++    result = {"type": "FeatureCollection", "features": list(features)}
++    if pagination is not None:
++        result["pagination"] = pagination
++    return result
++
++
++class FakeOpener:
++    def __init__(self, *pages):
++        self.pages = iter(pages)
++        self.requests = []
++
++    def open(self, request, *, timeout):
++        self.requests.append((request, timeout))
++        page = next(self.pages)
++        if isinstance(page, Exception):
++            raise page
++        data = json.dumps(page).encode() if isinstance(page, dict) else page
++        return BytesIO(data)
++
++
++class LiveTest(unittest.TestCase):
++    def setUp(self):
++        temp = tempfile.TemporaryDirectory()
++        self.addCleanup(temp.cleanup)
++        self.path = Path(temp.name) / "live.sqlite3"
++        self.live = LiveSettings({"21227": ("KYC227", "KYZ071")}, "(WxBot Test, ops@localhost.test)", 60, 24)
++        self.settings = Settings("test-live", "us-ky-warren", "Warren County, Kentucky",
++                                 ("21227",), ZoneInfo("America/Chicago"), 300, self.path, self.live)
++        with database(self.path, self.settings, write=True):
++            pass
++        self.issue = feature("issue", "2026-12-16T13:00:00-06:00")
++
++    def cycle(self, at, *responses):
++        opener = FakeOpener(*responses)
++        client = NWSClient(self.live, opener)
++        result, delay = poll_cycle(self.path, self.settings, client, lambda: datetime.fromisoformat(at))
++        return result, delay, opener.requests
++
++    def test_active_and_history_requests_and_mode_isolation(self):
++        exercise_feature = feature("test", "2026-12-16T19:00:00Z", status="Test")
++        second_page = {"next": "https://api.weather.gov/alerts?cursor=second"}
++        result, _, requests = self.cycle(
++            NOW.isoformat(), collection(pagination=second_page),
++            collection(self.issue, exercise_feature), collection(self.issue),
++        )
++        self.assertFalse(result["exercise"])
++        self.assertEqual(result["source"]["state"], "ok")
++        self.assertEqual(result["counts"]["inserted"], 1)
++        self.assertEqual(len(result["nws_active_feed"]["products"]), 1)
++        event = result["alerts"][0]["event"]
++        self.assertEqual(event["area"]["county_fips"], ["21227"])
++        self.assertEqual(event["verification"], "official_source")
++        self.assertEqual(event["payload"]["official_text"], "Model description.\nProvider wording.\n\nModel instruction.")
++        self.assertEqual(event["occurred_at"], "2026-12-16T19:00:00.000000Z")
++        expected = [{"zone": ["KYC227,KYZ071"], "status": ["actual"], "limit": ["100"],
++                     "start": ["2026-12-15T19:01:00.000000Z"], "end": ["2026-12-16T19:01:00.000000Z"]},
++                    {"cursor": ["second"]},
++                    {"zone": ["KYC227,KYZ071"], "status": ["actual"], "limit": ["100"], "active": ["true"]}]
++        self.assertEqual([parse_qs(urlsplit(req.full_url).query) for req, _ in requests], expected)
++        self.assertEqual({req.get_header("User-agent") for req, _ in requests}, {self.live.user_agent})
++        self.assertEqual({req.get_header("Accept") for req, _ in requests}, {"application/geo+json"})
++        self.assertTrue(all(0 < timeout <= 10 for _, timeout in requests))
++        exercise = Settings("test-live", "us-ky-warren", "Warren County, Kentucky",
++                            ("21227",), self.settings.zone, 300, self.path)
++        with self.assertRaisesRegex(ValueError, "separate database"):
++            with database(self.path, exercise, write=False):
++                pass
++
++    def test_outage_partial_polls_and_history_cancellation_survive_restart(self):
++        before, _, _ = self.cycle(NOW.isoformat(), collection(self.issue), collection(self.issue))
++        headers = Message()
++        headers["Retry-After"] = "360"
++        failed, delay, _ = self.cycle("2026-12-16T19:06:00Z", collection(),
++                                       HTTPError("https://api.weather.gov/alerts", 429, "", headers, BytesIO()))
++        self.assertEqual(delay, 360)
++        self.assertEqual(failed["source"]["last_success_at"], before["source"]["last_success_at"])
++        self.assertEqual(failed["source"]["freshness"], "stale")
++        self.assertEqual(failed["alerts"][0]["state"], "active")
++        self.assertEqual(failed["nws_active_feed"], before["nws_active_feed"])
++        cancel = feature("cancel", "2026-12-16T19:05:00Z", "Update",
++                         predecessor=self.issue["properties"]["id"],
++                         vtec=("/O.CAN.KLMK.WW.Y.0001.000000T0000Z-261216T1910Z/",))
++        after, _, requests = self.cycle("2026-12-16T19:07:00Z", collection(cancel), collection())
++        self.assertEqual(after["source"]["state"], "ok")
++        self.assertEqual(after["alerts"][0]["state"], "canceled")
++        self.assertEqual(after["alerts"][0]["event"]["supersedes"], before["alerts"][0]["event"]["event_id"])
++        history = parse_qs(urlsplit(requests[0][0].full_url).query)
++        self.assertEqual(history["start"], ["2026-12-16T18:51:00.000000Z"])
++        self.assertEqual(after["nws_active_feed"]["products"], [])
++
++    def test_bad_responses_and_elapsed_expiry(self):
++        before, _, _ = self.cycle(NOW.isoformat(), collection(self.issue), collection(self.issue))
++        for bad, detail in [(b"{broken", "invalid JSON"), (URLError(TimeoutError()), "request failed"),
++                            (collection(pagination={"next": "https://example.org/alerts"}), "unexpected alert URL")]:
++            failed, _, requests = self.cycle("2026-12-16T19:03:00Z", bad)
++            self.assertIn(detail, failed["source"]["last_failure"])
++            self.assertEqual(len(requests), 1)
++            self.assertEqual(failed["nws_active_feed"], before["nws_active_feed"])
++        with database(self.path, self.settings, write=False) as db:
++            status = snapshot(db, self.settings, wall_time="2026-12-16T19:11:00.000000Z")
++        self.assertEqual(status["source"]["freshness"], "stale")
++        self.assertEqual(status["alerts"][0]["state"], "expired")
++        self.assertFalse(status["nws_active_feed"]["products"][0]["product_unexpired"])
++        headers = Message()
++        failure, _, _ = self.cycle(
++            "2026-12-16T19:11:00Z",
++            HTTPError("https://api.weather.gov/alerts", 503, "", headers, BytesIO()),
++        )
++        self.assertIn("503", failure["source"]["last_failure"])
++        self.assertEqual(failure["alerts"][0]["state"], "expired")
++
++    def test_mixed_cancel_and_gap(self):
++        self.cycle(NOW.isoformat(), collection(self.issue), collection(self.issue))
++        update = feature("mixed", "2026-12-16T19:02:00Z", "Update",
++                         predecessor=self.issue["properties"]["id"],
++                         vtec=("/O.CAN.KLMK.WW.Y.0001.000000T0000Z-261216T1910Z/",
++                               "/O.CON.KLMK.WW.Y.0002.000000T0000Z-261216T1910Z/"))
++        result, _, _ = self.cycle("2026-12-16T19:03:00Z", collection(update), collection(self.issue))
++        self.assertEqual(result["alerts"][0]["state"], "active")
++        self.assertIn("ambiguous_cancel", result["review"][0]["reasons"])
++        result, _, _ = self.cycle("2026-12-18T19:00:00Z", collection(), collection())
++        self.assertTrue(result["nws_active_feed"]["history_gap"])
++        result, _, _ = self.cycle("2026-12-18T19:01:00Z", collection(), collection())
++        self.assertTrue(result["nws_active_feed"]["history_gap"])
++        self.assertEqual(result["alerts"][0]["state"], "expired")
++
++    def test_default_config_and_live_contact_gate(self):
++        path = ROOT / "config.example.yaml"
++        self.assertIsNone(load_settings(path).live)
++        live_yaml = path.read_text().replace("exercise_mode: true", "exercise_mode: false")
++        live_yaml = live_yaml.replace("live_fetch_enabled: false", "live_fetch_enabled: true")
++        config = self.path.parent / "config.yaml"
++        config.write_text(live_yaml)
++        with self.assertRaisesRegex(ValueError, "contact_user_agent"):
++            load_settings(config)
++        config.write_text(live_yaml.replace("REPLACE_WITH_OPERATOR_CONTACT", self.live.user_agent))
++        settings = load_settings(config)
++        self.assertEqual(settings.database, Path("data/live/events.sqlite3"))
++        self.assertEqual(settings.live.zones, self.live.zones)
++        self.assertEqual(retry_delay("Wed, 16 Dec 2026 19:02:00 GMT", NOW), 60)

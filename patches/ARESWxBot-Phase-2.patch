@@ -1,0 +1,1149 @@
+diff --git a/README.md b/README.md
+index 5910ae596c8e903b012a8249077bb9d9bab36da7..32ecb9015bbc1a5073f50b7106503dec1888cb32 100644
+--- a/README.md
++++ b/README.md
+@@ -2,7 +2,7 @@
+ 
+ **Weather collection, official alert display and automated weather presentation**
+ 
+-Status: Phase 1 NWS collector and offline exercises (0.2.0). See the [design review](docs/PHASE_0.md) and [acceptance results](docs/ACCEPTANCE_CRITERIA.md).
++Status: Phase 2 local weather dashboard (0.3.0). See the [design review](docs/PHASE_0.md) and [acceptance results](docs/ACCEPTANCE_CRITERIA.md).
+ 
+ Collect, normalize and present authoritative regional weather information with clear freshness and provenance. Start with Warren County, Kentucky, then expand to configurable county groups.
+ 
+@@ -63,6 +63,32 @@ Check `source.state` and `source.last_success_at` first. A complete successful f
+ 
+ For continuous foreground polling, drop `--once` and stop the process with Ctrl+C. The default interval is 60 seconds. The poller backs off after failures, honors `Retry-After`, and retains cached records. `poll --once` returns 2 on a failed fetch or reconciliation and 1 for a configuration or storage error. `status` works offline, and computes live freshness and expiry using the system clock. This CLI provides private output and keeps the live database at `data/live/events.sqlite3`, separate from exercises.
+ 
++## Open the local weather dashboard
++
++With the virtual environment you used for Phase 1 active, run this exercise from the repository root. Each run creates a fresh private exercise directory.
++
++```bash
++export PYTHONPATH=src
++mkdir -p data
++run_dir=$(mktemp -d data/dashboard.XXXXXX)
++python -m ares_wxbot --db "$run_dir/events.sqlite3" replay tests/fixtures/dashboard-preview.json &&
++python -m ares_wxbot --db "$run_dir/events.sqlite3" dashboard
++```
++
++Open the localhost URL printed in the terminal, usually `http://127.0.0.1:8101/`. The fixture shows one polygon-based warning and one county-coded advisory with no polygon. Use the county filter and expand either exercise message to view the source text.
++
++For live data, run the Phase 1 poller in one terminal. Open the dashboard on the same machine using the same configuration and database in a second terminal:
++
++```bash
++PYTHONPATH=src python -m ares_wxbot --config config.local.yaml dashboard
++```
++
++The dashboard reads your existing SQLite database. It refreshes a live view every 30 seconds, shows the age of the last good fetch, and marks unavailable or stale data. The displayed time zone comes from the selected profile. Expired and canceled products appear in the recent history. If a product is missing its polygon, the card still shows any county evidence from the provider. The live view and exercise view use their respective databases.
++
++Warren County's simplified U.S. Census Bureau outline is bundled for offline use. Supply another local county file with `dashboard --boundaries counties.geojson`. Use a WGS84 FeatureCollection with one Polygon or MultiPolygon per county and the properties `GEOID` and `NAME`. Only configured county FIPS are displayed. County matching uses provider codes and available local boundaries. [Census TIGERweb counties](https://tigerweb.geo.census.gov/arcgis/rest/services/TIGERweb/State_County/MapServer/1)
++
++Use `dashboard --port 0` for an available local port. Stop the dashboard with Ctrl+C. Rolling back the dashboard code requires no data migration. You can continue using the Phase 1 CLI against either database.
++
+ ## Verify and roll back
+ 
+ ```bash
+diff --git a/docs/ACCEPTANCE_CRITERIA.md b/docs/ACCEPTANCE_CRITERIA.md
+index 66997a5d8728bd405ac4450be2ed961267a627a8..9a314ac6560c799f89ade487d138cb1cf298f576 100644
+--- a/docs/ACCEPTANCE_CRITERIA.md
++++ b/docs/ACCEPTANCE_CRITERIA.md
+@@ -19,7 +19,13 @@ The shared validator and four CLI integration tests passed on Linux x86-64, Pyth
+ 
+ Five tests with simulated HTTP passed in the same isolated environment. They covered Warren County UGC query parameters, request headers, pagination, duplicate records across collections, profile isolation, HTTP 429 and 503, timeouts, malformed JSON, cached status, cancellation via history, and a persistent backfill-gap marker.
+ 
+-A successful request to the public NWS endpoint remains to be verified from a connected host. Polygon intersection, complete VTEC interpretation, Raspberry Pi measurements and operational gates remain open.
++A successful request to the public NWS endpoint remains to be verified from a connected host. Complete VTEC interpretation, Raspberry Pi measurements and operational gates remain open.
++
++## Phase 2 dashboard results
++
++Fourteen automated tests passed on Linux x86-64 using Python 3.12.16. Dashboard tests cover the read-only database path, filtering two configured counties, the Warren County polygon intersection, a product without geometry, hole and containment cases, stale and degraded data, expiry, and cancellation of a polygon-only product. Existing replay, live adapter and shared contract checks also passed.
++
++Chromium verified the exercise and simulated live views at desktop and mobile widths. The county filter, text alternative, message expansion, live refresh to a stale state and keyboard focus retention worked. The browser made requests only to the local server during these checks.
+ 
+ ## Project-specific gates
+ - Inject HTTP timeout, malformed JSON, 429/5xx and no network: preserve prior cache, show stale age, back off, and recover.
+diff --git a/docs/ARCHITECTURE.md b/docs/ARCHITECTURE.md
+index 61f0c3bb5b7a54ae49abaf04e83d27d2648cd108..17eadb20e554a2efff9afa2880aacda59018c7d8 100644
+--- a/docs/ARCHITECTURE.md
++++ b/docs/ARCHITECTURE.md
+@@ -22,7 +22,14 @@ NWS/NOAA/USGS/local sensors → adapters → normalize + deduplicate + lifecycle
+ - The opt-in collector requests GeoJSON from the NWS Alerts endpoint for configured county and public forecast UGCs. Each cycle reads active products and a bounded historical window, with a ten-minute overlap behind the last complete poll. Both collections must be retrieved and validated before advancing the watermark or replacing the cached active products. Pagination follows the NWS origin within page, response size and time budgets. A persistent history-gap indicator records an outage longer than the lookback window. [NWS API reference](https://www.weather.gov/documentation/services-web-api)
+ - County evidence comes from SAME and configured UGCs. Conflicting scope stays in review. Explicit CAP cancellations and county-matched updates with only a P-VTEC CAN action can terminate linked chains. Mixed VTEC cancellations require review. CAP product expiry ages the stored message. It does not establish the end of the hazard. [NWS CAP training](https://www.weather.gov/media/wrn/calendar/2023NWS-CAP-User-Training.pdf) · [NWS VTEC directive](https://www.weather.gov/media/directives/010_pdfs/pd01017003curr.pdf)
+ - Actual NWS messages from the HTTPS adapter carry `official_source` and their product URL. Description and available instruction text are preserved. Tests and exercise messages stay outside the live database. Live and exercise profiles have separate SQLite identities and default paths. Committed events use the same wire contract.
+-- One foreground writer polls per live database. Failed fetches preserve cache and last success. The scheduler backs off and honors a provider retry delay. Health and expiry continue to age offline. The active response is retained alongside the lifecycle projection to show current products with unavailable earlier messages. Polygon-to-county intersection, full VTEC reconciliation, retention and service management remain future work.
++- One foreground writer polls per live database. Failed fetches preserve cache and last success. The scheduler backs off and honors a provider retry delay. Health and expiry continue to age offline. The active response is retained alongside the lifecycle projection to show current products with unavailable earlier messages. Full VTEC reconciliation, retention and service management remain future work.
++
++## Phase 2 local dashboard
++
++- The HTTP server binds to IPv4 loopback. The dashboard opens the same profile database read-only and loads local assets. The live page refreshes every 30 seconds while visible unless the operator pauses it. An exercise page uses the stored scenario clock. The browser does not contact NWS during dashboard loading or refresh.
++- The alert list shows provider text and issued, effective, and product-expiry times in the configured zone. Current, scheduled, review, and recent expired or canceled products have distinct sections. Feed state, the latest successful fetch, elapsed age and reconciliation gaps stay visible when no current products are listed.
++- The map tests regional WGS84 polygon intersection against locally configured county boundaries. Provider codes remain valid county evidence when geometry is missing. Text identifies county codes, polygon overlap, or conflicting evidence. A polygon-only lifecycle is derived for the dashboard by reusing the collector's reference graph with the local intersection as scope evidence. The collector's saved events and state remain intact. The same view handles a linked cancellation of an alert identified by its polygon.
++- The bundled simplified Warren County boundary uses Census TIGERweb, January 1, 2026 vintage, GEOID 21227. The view is for county-level alert context. [Census TIGERweb county layer](https://tigerweb.geo.census.gov/arcgis/rest/services/TIGERweb/State_County/MapServer/1) · [Source GeoJSON query](https://tigerweb.geo.census.gov/arcgis/rest/services/TIGERweb/State_County/MapServer/1/query?where=GEOID%3D%2721227%27&outFields=GEOID%2CNAME&outSR=4326&geometryPrecision=5&maxAllowableOffset=0.002&f=geojson)
+ 
+ ## Shared platform
+ - Linux Mint/Debian; Python 3.11+ proposed baseline. Python virtualenv, pinned dependencies after validation, pytest, JSON Schema validation. Separate non-root systemd service user per bot, config in /etc/ares-bots/<bot>/, writable data in /var/lib/ares-bots/<bot>/, logs via journald. No automatic install or service activation in this package.
+diff --git a/docs/ROADMAP.md b/docs/ROADMAP.md
+index 042eefa93c59afab3a528e7be1f240b44ddf1158..1f730a6a859a16bc975b6183d3689f1d0537c8fe 100644
+--- a/docs/ROADMAP.md
++++ b/docs/ROADMAP.md
+@@ -1,6 +1,6 @@
+ # ARESWxBot — Phased roadmap
+ 
+-The Phase 0 baseline is in place. Phase 1 includes the offline collector, an opt-in NWS poller, and bounded recent-history reconciliation. Simulated HTTP and offline replay gates passed. A successful poll against the real endpoint remains to be verified. Phases 2 through 5 are planned. See the [design review](PHASE_0.md) and [acceptance results](ACCEPTANCE_CRITERIA.md). Dates and effort are intentionally uncommitted until equipment and resource availability are known. Every phase ends with a testable gate and updated documentation. A failure stops the release and is investigated before progression.
++The Phase 0 baseline is in place. Phase 1 includes the offline collector, an opt-in NWS poller, and bounded recent-history reconciliation. Simulated HTTP and offline replay gates passed. A successful poll against the real endpoint remains to be verified. Phase 2 adds the local weather dashboard. Phases 3 through 5 are planned. See the [design review](PHASE_0.md) and [acceptance results](ACCEPTANCE_CRITERIA.md). Dates and effort are intentionally uncommitted until equipment and resource availability are known. Every phase ends with a testable gate and updated documentation. A failure stops the release and is investigated before progression.
+ 
+ | Phase | Milestone | Deliverables | Exit gate |
+ |---|---|---|---|
+@@ -14,6 +14,10 @@ The Phase 0 baseline is in place. Phase 1 includes the offline collector, an opt
+ ## Phase 1 verification
+ Run the [local example](../README.md#run-a-local-exercise) to check replay. Use [one live poll](../README.md#poll-nws-for-warren-county) to verify connectivity and the configured county and public zone filters.
+ 
++## Phase 2 verification
++
++Use the [dashboard exercise](../README.md#open-the-local-weather-dashboard) to inspect a polygon-based warning and an advisory with county codes. The [acceptance results](ACCEPTANCE_CRITERIA.md) cover county scope, missing geometry, expiry and stale-feed presentation.
++
+ ## Definition of done
+ - Demonstrate milestone tests; record platform, versions, fixture data and actual outcomes.
+ - Feature flags default safe/off; tests and documentation updated; version tagged and rollback documented.
+diff --git a/src/ares_wxbot/__init__.py b/src/ares_wxbot/__init__.py
+index 4fc0e865dd44e1b9631c54ec488dc5ff85dab14e..2a101a3b0e70cde4b9ebdffdeb34d3e0f38d41bb 100644
+--- a/src/ares_wxbot/__init__.py
++++ b/src/ares_wxbot/__init__.py
+@@ -1,3 +1,3 @@
+ """ARESWxBot alert ingestion and replay."""
+ 
+-__version__ = "0.2.0"
++__version__ = "0.3.0"
+diff --git a/src/ares_wxbot/__main__.py b/src/ares_wxbot/__main__.py
+index 847860e7caa03feedca8f57df14b3f36764b1b4e..09bee1021cb521caa145766c6f2271ba81019b15 100644
+--- a/src/ares_wxbot/__main__.py
++++ b/src/ares_wxbot/__main__.py
+@@ -13,6 +13,8 @@ import yaml
+ from . import __version__
+ from .collector import apply_step, database, snapshot
+ from .config import load_settings
++from .dashboard import serve_dashboard
++from .geometry import BOUNDARY_DATA
+ from .live import now_utc, run_poller
+ from .nws import utc
+ 
+@@ -52,6 +54,13 @@ def emit(value):
+     print(json.dumps(value, ensure_ascii=True, allow_nan=False), flush=True)
+ 
+ 
++def dashboard_port(raw):
++    port = int(raw)
++    if not 0 <= port <= 65535:
++        raise argparse.ArgumentTypeError("expected a port between 0 and 65535")
++    return port
++
++
+ def main():
+     os.umask(0o077)
+     parser = argparse.ArgumentParser(description="ARESWxBot private alert collector")
+@@ -66,11 +75,20 @@ def main():
+     status = commands.add_parser("status", help="Show alerts and source health")
+     status.add_argument("--at", help="Advance the exercise clock to an ISO timestamp")
+     commands.add_parser("events", help="Read committed events as JSON Lines")
++    web = commands.add_parser("dashboard", help="Open the read-only dashboard on loopback")
++    web.add_argument("--port", type=dashboard_port, default=8101, help="Use 0 for a free port")
++    web.add_argument("--boundaries", type=Path, help="Local county GeoJSON with GEOID and NAME properties")
+     args = parser.parse_args()
+ 
+     try:
+         settings = load_settings(args.config)
+         path = args.db if args.db is not None else settings.database
++        if args.command == "dashboard":
++            credit = "County outlines from the local GeoJSON file." if args.boundaries else (
++                "Warren County outline from U.S. Census Bureau TIGERweb, 2026 vintage."
++            )
++            serve_dashboard(path, settings, args.port, args.boundaries or BOUNDARY_DATA, credit)
++            return 0
+         if args.command == "poll":
+             if settings.live is None:
+                 raise ValueError("NWS polling requires a live-enabled profile.")
+diff --git a/src/ares_wxbot/collector.py b/src/ares_wxbot/collector.py
+index a1422f26fa514f418b194463d2171533232df9d5..22298cb8bcbcd8d1e2377942b7099ae246a43c8e 100644
+--- a/src/ares_wxbot/collector.py
++++ b/src/ares_wxbot/collector.py
+@@ -166,7 +166,7 @@ def store_poll(db, revisions, now, settings):
+     return counts
+ 
+ 
+-def revision_graph(db, live=False):
++def revision_graph(db, live=False, *, geographic_matches=()):
+     rows = db.execute("SELECT id, sent, scope, envelope FROM revisions ORDER BY sent, id")
+     revisions = {row["id"]: (row["sent"], row["scope"], json.loads(row["envelope"])["payload"])
+                  for row in rows}
+@@ -175,6 +175,8 @@ def revision_graph(db, live=False):
+     canceled = {}
+     review = []
+     for identity, (sent, scope, payload) in revisions.items():
++        if scope == "unknown" and identity in geographic_matches:
++            scope = "matched"
+         refs = payload["references"]
+         missing = [ref for ref in refs if ref not in revisions]
+         invalid = [ref for ref in refs if ref in revisions and revisions[ref][0] >= sent]
+diff --git a/src/ares_wxbot/dashboard.py b/src/ares_wxbot/dashboard.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..47e4b00e49e180c5509be6607b9e6d2d26f95384
+--- /dev/null
++++ b/src/ares_wxbot/dashboard.py
+@@ -0,0 +1,389 @@
++"""Read-only dashboard for the selected ARESWxBot database."""
++from dataclasses import dataclass
++from datetime import datetime
++from functools import partial
++from html import escape
++from http import HTTPStatus
++from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
++import json
++import sqlite3
++from urllib.parse import parse_qs, urlsplit
++
++from .collector import database, revision_graph, snapshot
++from .geometry import ASSETS, load_boundaries, map_paths, matching_counties
++from .live import now_utc
++from .nws import utc
++
++SEVERITY = {"extreme": 0, "severe": 1, "moderate": 2, "minor": 3}
++CURRENT_STATES = ("active", "scheduled", "nws_active")
++HISTORY_LIMIT = 25
++ASSET_TYPES = {"dashboard.css": "text/css; charset=utf-8",
++               "dashboard.js": "application/javascript; charset=utf-8"}
++
++
++@dataclass(frozen=True)
++class Product:
++    event: dict
++    state: str
++    counties: tuple[str, ...]
++    coverage: str
++    reasons: tuple[str, ...] = ()
++
++
++def source_records(db, status, boundaries):
++    projected = {item["revision"]: (item["event"], item["state"], "", set())
++                 for item in status["alerts"]}
++    current = status.get("nws_active_feed", {}).get("products", [])
++    revisions = {row["id"]: (json.loads(row["envelope"]), row["scope"])
++                 for row in db.execute("SELECT id, envelope, scope FROM revisions ORDER BY sent, id")}
++    overlaps = {identity: matching_counties(event["area"].get("geometry"), boundaries)
++                for identity, (event, _) in revisions.items()}
++    polygon_matches = {identity for identity, (_, scope) in revisions.items()
++                       if scope == "unknown" and overlaps[identity]}
++    terminated = {key for item in status["alerts"] if item["state"] == "canceled"
++                  for key in (item["root"], item["revision"])}
++    if polygon_matches:
++        known_roots = {item["root"] for item in status["alerts"]}
++        _, heads, canceled, _ = revision_graph(
++            db, live=not status["exercise"], geographic_matches=polygon_matches,
++        )
++        for root in sorted(polygon_matches.intersection(heads).difference(known_roots)):
++            head = canceled.get(root, heads[root])
++            event, scope = revisions[head]
++            if root in canceled:
++                state = "canceled"
++                terminated.update((root, head))
++            else:
++                state = product_state(event, status["as_of"])
++            if head in projected:
++                # One cancellation product can reference several county roots.
++                projected[head][3].update(overlaps[root])
++            else:
++                projected[head] = (event, state, scope, set(overlaps[root]))
++
++    result = dict(projected)
++    previous = set()
++    queue = [(ref, event["occurred_at"]) for event, _, _, _ in projected.values()
++             for ref in event["payload"].get("references", [])]
++    while queue:
++        ref, before = queue.pop()
++        if ref in previous or ref not in revisions:
++            continue
++        event, _ = revisions[ref]
++        if event["occurred_at"] >= before:
++            continue
++        previous.add(ref)
++        queue.extend((ancestor, event["occurred_at"]) for ancestor in event["payload"]["references"])
++    for identity, (event, _) in revisions.items():
++        if terminated.intersection(event["payload"]["references"]):
++            terminated.add(identity)
++    for item in current:
++        event = item["event"]
++        identity = event["payload"]["provider_alert_id"]
++        if identity not in previous and identity not in terminated:
++            result.setdefault(identity, (event, "nws_active", item["county_scope"], set()))
++    if status["exercise"]:
++        needs_review = {item["provider_id"] for item in status["review"]}
++        for identity, (event, scope) in revisions.items():
++            if (identity not in previous and identity not in terminated
++                    and (scope != "matched" or identity in needs_review)):
++                result.setdefault(identity, (event, "needs_review", scope, set()))
++    return result, overlaps
++
++
++def product_state(event, at):
++    payload = event["payload"]
++    expires = payload.get("expires_at")
++    if at is None or expires is None:
++        return "needs_review"
++    if expires <= at:
++        return "expired"
++    return "scheduled" if payload.get("effective_at", event["occurred_at"]) > at else "active"
++
++
++def classify(db, status, boundaries, selected):
++    reasons = {item["provider_id"]: set(item["reasons"]) for item in status["review"]}
++    products = []
++    records, overlaps = source_records(db, status, boundaries)
++    for identity, (event, state, scope, inherited) in records.items():
++        area, payload = event["area"], event["payload"]
++        geometry = area.get("geometry")
++        codes = set(area.get("county_fips", []))
++        overlap = overlaps[identity]
++        counties = tuple(sorted(codes | overlap | inherited))
++        notes = reasons.get(identity, set())
++        # A selected county with no boundary can still match by official county code.
++        outside = scope == "outside" and not overlap
++        disjoint = (geometry is not None and any(code in boundaries and code not in overlap
++                                                  for code in codes))
++        if outside or (selected and counties and selected not in counties):
++            continue
++        if not counties:
++            coverage = "County coverage unavailable"
++        elif disjoint:
++            coverage = "County codes and polygon differ"
++        elif overlap and codes:
++            coverage = "County codes and polygon overlap"
++        elif overlap:
++            coverage = "Polygon intersects county"
++        elif inherited and not codes:
++            coverage = "County from linked alert"
++        else:
++            coverage = "Provider county codes"
++
++        if state in ("nws_active", "needs_review"):
++            at = status["as_of"]
++            expires = payload.get("expires_at")
++            blocker = notes - {"unknown_scope", "missing_reference", "unresolved_or_ambiguous_chain"}
++            candidate = state == "nws_active"
++            if payload["action"] == "cancel":
++                state = "canceled" if state == "nws_active" and counties and not blocker else "needs_review"
++            elif expires and at and expires <= at:
++                state = "expired"
++            elif candidate and counties and not blocker and not disjoint and expires and at:
++                state = "scheduled" if payload.get("effective_at", event["occurred_at"]) > at else (
++                    "nws_active" if state == "nws_active" else "active"
++                )
++            else:
++                state = "needs_review"
++        elif state in CURRENT_STATES and (not counties or disjoint or notes & {
++            "geography_conflict", "ambiguous_cancel", "unknown_status",
++        }):
++            state = "needs_review"
++        if state in CURRENT_STATES and scope == "outside":
++            coverage = "Polygon intersects county, provider codes differ"
++            state = "needs_review"
++        if scope in ("geography_conflict", "ambiguous_cancel") and state not in ("expired", "canceled"):
++            state = "needs_review"
++        products.append(Product(event, state, counties, coverage, tuple(sorted(notes))))
++
++    products.sort(key=lambda item: item.event["occurred_at"], reverse=True)
++    current = [item for item in products if item.state in CURRENT_STATES]
++    order = {"active": 0, "nws_active": 0, "scheduled": 1}
++    current.sort(key=lambda item: (order[item.state],
++                                  SEVERITY.get(item.event["payload"].get("severity", "").lower(), 4)))
++    review = [item for item in products if item.state == "needs_review"]
++    history = [item for item in products if item.state in ("expired", "canceled")]
++    return current, review, history[:HISTORY_LIMIT]
++
++
++def local_time(value, settings):
++    if value is None:
++        return "Unavailable"
++    date = datetime.fromisoformat(value).astimezone(settings.zone)
++    return date.strftime("%b %d, %Y %H:%M %Z")
++
++
++def time_tag(value, settings):
++    if value is None:
++        return "Unavailable"
++    return f'<time datetime="{escape(value)}">{escape(local_time(value, settings))}</time>'
++
++
++def source_panel(status, settings):
++    feed = status["source"]
++    labels = {
++        "ok": ("Current", "The latest poll completed."),
++        "degraded": ("Degraded", "The latest poll failed. Showing cached products."),
++    }
++    if feed["freshness"] == "stale":
++        label, detail = "Stale", "Updates may be missing. Showing cached products."
++    elif feed["freshness"] == "unknown":
++        label, detail = "Unavailable", "No successful poll has been recorded."
++    else:
++        label, detail = labels[feed["state"]]
++    age = feed["age_seconds"]
++    age_text = f"{int(age) // 60}m {int(age) % 60:02d}s" if age is not None else "Unavailable"
++    failure = f'<p class="source-note">{escape(feed["last_failure"])}</p>' if feed["last_failure"] else ""
++    gap = ('<p class="source-note">An outage exceeded the history window. Earlier products may be missing.</p>'
++           if status.get("nws_active_feed", {}).get("history_gap") else "")
++    return f"""<section id="source" class="source {label.lower()}" aria-labelledby="source-label">
++<div><h2 id="source-label">Source status <span>{label}</span></h2><p>{detail}</p>{failure}{gap}</div>
++<dl><div><dt>Last successful poll</dt><dd>{time_tag(feed['last_success_at'], settings)}</dd></div>
++<div><dt>Data age</dt><dd>{age_text}</dd></div>
++<div><dt>As of</dt><dd>{time_tag(status['as_of'], settings)}</dd></div></dl></section>"""
++
++
++def product_card(product, settings, names):
++    event = product.event
++    payload = event["payload"]
++    severity = payload.get("severity", "Unspecified")
++    states = {"active": "Active", "nws_active": "NWS active feed", "scheduled": "Scheduled",
++              "expired": "Expired product", "canceled": "Canceled", "needs_review": "Needs review"}
++    severity_class = severity.lower() if severity.lower() in SEVERITY else "unknown"
++    areas = ", ".join(names[county] for county in product.counties)
++    geometry = "Alert polygon available" if event["area"].get("geometry") else "No polygon supplied"
++    county_text = escape(areas) if areas else "No county confirmed"
++    provenance = "NWS" if event["verification"] == "official_source" else "Synthetic exercise fixture"
++    evidence = {"missing_reference": "Earlier product unavailable",
++                "unresolved_or_ambiguous_chain": "Lifecycle unresolved",
++                "unknown_status": "Unknown product status", "unknown_scope": "County code evidence unavailable",
++                "geography_conflict": "Conflicting geography", "ambiguous_cancel": "Ambiguous cancellation",
++                "nonpreceding_reference": "Reference timestamps conflict"}
++    notes = ", ".join(evidence[reason] for reason in product.reasons if reason in evidence)
++    note = f'<p class="metadata">{escape(notes)}</p>' if notes else ""
++    endpoint = payload.get("official_url")
++    link = (f'<p><a href="{escape(endpoint)}" rel="noreferrer">Open NWS product</a></p>'
++            if endpoint and endpoint.startswith("https://api.weather.gov/alerts/") else "")
++    product_id = escape(event["event_id"])
++    return f"""<article class="product {severity_class}">
++<div class="product-heading"><h3>{escape(payload['event'])}</h3><span>{states[product.state]}</span></div>
++<p class="metadata">{escape(severity)} severity · {provenance}</p>
++<dl class="product-times"><div><dt>Issued</dt><dd>{time_tag(event['occurred_at'], settings)}</dd></div>
++<div><dt>Effective</dt><dd>{time_tag(payload.get('effective_at'), settings)}</dd></div>
++<div><dt>Product expires</dt><dd>{time_tag(payload.get('expires_at'), settings)}</dd></div></dl>
++<p class="coverage">{county_text} · {escape(product.coverage)} · {geometry}</p>{note}
++<details id="message-{product_id}"><summary>{'Exercise message' if event['is_exercise'] else 'NWS message'}</summary>
++<div class="provider-text">{escape(payload['official_text'])}</div>{link}</details></article>"""
++
++
++def map_panel(boundaries, products, boundary_credit):
++    geometries = [item.event["area"].get("geometry") for item in products if item.state != "scheduled"]
++    paths = map_paths(boundaries, geometries)
++    if paths is None:
++        content = "<p>No county outline or current alert polygon is available.</p>"
++    else:
++        county, alerts = paths
++        outline = "".join(f'<path class="outline" d="{path}"/>' for path in county)
++        areas = "".join(f'<path class="alert-area" d="{path}"/>' for path in alerts)
++        names = ", ".join(boundary.name for boundary in boundaries) or "No county outline available"
++        count = len(alerts)
++        legend = []
++        if county:
++            legend.append('<li><span class="county-key" aria-hidden="true"></span>County outline</li>')
++        if alerts:
++            legend.append('<li><span class="alert-key" aria-hidden="true"></span>Alert polygon</li>')
++        description = f"{names}. {count} current alert {'polygon' if count == 1 else 'polygons'}."
++        content = f"""<svg viewBox="0 0 600 360" role="img" aria-labelledby="map-title map-summary">
++<title id="map-title">County and alert map</title><desc id="map-summary">{escape(description)}</desc>
++{outline}{areas}</svg>
++<ul class="map-key">{''.join(legend)}</ul>
++<p>{escape(description)} Alert cards list county and polygon coverage in text.</p>"""
++    credit = f'<p class="metadata">{escape(boundary_credit)}</p>' if boundaries else ""
++    return f'<section class="map" aria-labelledby="map-heading"><h2 id="map-heading">County map</h2>{content}{credit}</section>'
++
++
++def render_dashboard(status, groups, settings, boundaries, selected, boundary_credit):
++    current, review, history = groups
++    names = {county: boundaries[county].name if county in boundaries else f"FIPS {county}"
++             for county in settings.counties}
++    options = ['<option value="">All configured counties</option>']
++    for county, name in names.items():
++        chosen = " selected" if county == selected else ""
++        options.append(f'<option value="{county}"{chosen}>{escape(name)}</option>')
++    shown_boundaries = [value for county, value in boundaries.items() if not selected or county == selected]
++    active = [item for item in current if item.state != "scheduled"]
++    scheduled = [item for item in current if item.state == "scheduled"]
++    current_html = "".join(product_card(item, settings, names) for item in active)
++    current_html = current_html or '<p class="empty">No current products in this view.</p>'
++    review_html = "".join(product_card(item, settings, names) for item in review)
++    history_html = "".join(product_card(item, settings, names) for item in history)
++    optional = ""
++    if scheduled:
++        items = "".join(product_card(item, settings, names) for item in scheduled)
++        optional += f'<section aria-labelledby="scheduled-heading"><h2 id="scheduled-heading">Scheduled products</h2>{items}</section>'
++    if review:
++        optional += f'<section aria-labelledby="review-heading"><h2 id="review-heading">Needs review</h2>{review_html}</section>'
++    if history:
++        optional += f'<section aria-labelledby="history-heading"><h2 id="history-heading">Recent expired or canceled products</h2>{history_html}</section>'
++    mode = "Exercise data" if status["exercise"] else "NWS alerts"
++    return page("Weather alerts", f"""<header><p class="brand">ARESWxBot</p><span class="mode">{mode}</span>
++<h1>Weather alerts</h1><p class="area-name">{escape(settings.label)}</p></header>
++{source_panel(status, settings)}
++<form action="/" method="get" class="filters">
++<label for="county">County</label><select id="county" name="county">{''.join(options)}</select>
++<button type="submit">Apply filter</button><a id="manual-refresh" href="?county={selected}">Refresh</a>
++<label class="refresh-toggle" hidden><input id="refresh" type="checkbox" checked> Refresh every 30s</label></form>
++<div id="products" class="layout"><div class="list">
++<section aria-labelledby="alerts-heading"><h2 id="alerts-heading">Current products ({len(active)})</h2>{current_html}</section>
++{optional}</div>{map_panel(shown_boundaries, current, boundary_credit)}</div>""",
++        refresh_script=not status["exercise"])
++
++
++def page(title, content, *, refresh_script=False):
++    script = '<script defer src="/dashboard.js"></script>' if refresh_script else ""
++    return f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
++<meta name="viewport" content="width=device-width, initial-scale=1">
++<title>{escape(title)} | ARESWxBot</title><link rel="stylesheet" href="/dashboard.css">{script}
++</head><body><main>{content}</main></body></html>"""
++
++
++class DashboardHandler(BaseHTTPRequestHandler):
++    timeout = 5
++
++    def __init__(self, *args, path, settings, boundaries, boundary_credit, **kwargs):
++        self.database_path = path
++        self.settings = settings
++        self.boundaries = boundaries
++        self.boundary_credit = boundary_credit
++        super().__init__(*args, **kwargs)
++
++    def log_message(self, format, *args):
++        pass
++
++    def send_content(self, status, content, mime="text/html; charset=utf-8"):
++        self.send_response(status)
++        self.send_header("Content-Type", mime)
++        self.send_header("Content-Length", str(len(content)))
++        self.send_header("Cache-Control", "no-store")
++        self.send_header("X-Content-Type-Options", "nosniff")
++        self.send_header("Referrer-Policy", "no-referrer")
++        self.send_header("Content-Security-Policy",
++                         "default-src 'none'; style-src 'self'; script-src 'self'; connect-src 'self'; "
++                         "frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
++        self.end_headers()
++        self.wfile.write(content)
++
++    def message(self, status, title, detail):
++        self.send_content(status, page(title, f"<h1>{escape(title)}</h1><p>{escape(detail)}</p>").encode())
++
++    def do_GET(self):
++        authority = f"127.0.0.1:{self.server.server_port}"
++        if self.headers.get_all("Host") != [authority]:
++            self.message(HTTPStatus.BAD_REQUEST, "Invalid host", "Open the URL printed in the terminal.")
++            return
++        try:
++            url = urlsplit(self.path)
++            if url.scheme or url.netloc:
++                raise ValueError
++            asset = url.path.removeprefix("/")
++            if asset in ASSET_TYPES:
++                self.send_content(HTTPStatus.OK, (ASSETS / asset).read_bytes(), ASSET_TYPES[asset])
++                return
++            if url.path != "/":
++                self.message(HTTPStatus.NOT_FOUND, "Page unavailable", "Open the dashboard from its home page.")
++                return
++            query = parse_qs(url.query, keep_blank_values=True, max_num_fields=1)
++            values = query.get("county", [""])
++            if len(values) != 1 or set(query) - {"county"}:
++                raise ValueError
++            selected = values[0]
++            if selected and selected not in self.settings.counties:
++                raise ValueError
++            wall_time = utc(now_utc().isoformat()) if self.settings.live else None
++            with database(self.database_path, self.settings, write=False) as db:
++                status = snapshot(db, self.settings, wall_time=wall_time)
++                groups = classify(db, status, self.boundaries, selected)
++            body = render_dashboard(status, groups, self.settings, self.boundaries, selected, self.boundary_credit)
++        except (OSError, sqlite3.Error):
++            self.message(HTTPStatus.SERVICE_UNAVAILABLE, "Weather data unavailable",
++                         "Check the selected database and reload the dashboard.")
++            return
++        except ValueError:
++            self.message(HTTPStatus.BAD_REQUEST, "Dashboard request unavailable",
++                         "Check the selected county and database profile.")
++            return
++        self.send_content(HTTPStatus.OK, body.encode())
++
++
++def serve_dashboard(path, settings, port, boundary_path, credit):
++    with database(path, settings, write=False):
++        pass
++    boundaries = load_boundaries(boundary_path, settings.counties)
++    handler = partial(DashboardHandler, path=path, settings=settings, boundaries=boundaries, boundary_credit=credit)
++    with ThreadingHTTPServer(("127.0.0.1", port), handler) as server:
++        print(f"ARESWxBot dashboard http://127.0.0.1:{server.server_port}/", flush=True)
++        try:
++            server.serve_forever()
++        except KeyboardInterrupt:
++            pass
+diff --git a/src/ares_wxbot/dashboard_assets/dashboard.css b/src/ares_wxbot/dashboard_assets/dashboard.css
+new file mode 100644
+index 0000000000000000000000000000000000000000..d726211d8c21e7c86b424f230e5f8b5b8167cdf0
+--- /dev/null
++++ b/src/ares_wxbot/dashboard_assets/dashboard.css
+@@ -0,0 +1,63 @@
++:root {
++  color-scheme: light;
++  color: #182b36;
++  background: #edf3f5;
++  font: 1rem/1.5 system-ui, sans-serif;
++}
++* { box-sizing: border-box; }
++body { margin: 0; }
++main { max-width: 83rem; margin: 0 auto; padding: 2.5rem clamp(1rem, 4vw, 4.25rem) 4rem; }
++header { position: relative; border-bottom: 1px solid #9fb5c0; padding: .25rem 0 1.4rem; }
++.brand { margin: 0 0 .85rem; color: #275a6f; font-weight: 750; letter-spacing: .1em; }
++h1 { margin: 0; font-size: clamp(2rem, 5vw, 3.4rem); letter-spacing: -.05em; line-height: 1.12; }
++h2 { font-size: 1.15rem; margin: 0 0 .65rem; }
++h3 { font-size: 1.04rem; margin: 0; }
++p { margin: .25rem 0 .65rem; }
++.area-name { color: #415864; margin: .55rem 0 0; }
++.mode { color: #123e51; background: #d8e8ee; border-radius: 2rem; padding: .28rem .65rem; font-size: .83rem; font-weight: 700; }
++header .mode { position: absolute; top: .25rem; right: 0; }
++.source { display: grid; grid-template-columns: 1fr 1.25fr; gap: 1rem 2rem; padding: 1.25rem 1.4rem; margin: 1.3rem 0; border: 1px solid #acbfc7; border-left: .32rem solid #327772; background: #f8fcfc; border-radius: .75rem; }
++.source.stale, .source.degraded, .source.unavailable { border-left-color: #a94c1b; background: #fff7ec; }
++.source h2 span { margin-left: .25rem; font-size: .85rem; color: #1b625d; }
++.source.stale h2 span, .source.degraded h2 span, .source.unavailable h2 span { color: #8a3414; }
++.source p { margin-bottom: 0; }
++.source-note { overflow-wrap: anywhere; }
++dl { margin: 0; display: flex; gap: .45rem 1rem; flex-wrap: wrap; }
++dt { color: #475f6a; font-size: .78rem; font-weight: 650; }
++dd { margin: 0; font-size: .88rem; font-variant-numeric: tabular-nums; }
++.source dl { align-content: center; }
++.filters { display: flex; align-items: center; flex-wrap: wrap; gap: .65rem; margin: 1.25rem 0; }
++.filters label { font-weight: 650; }
++.filters button, .filters select { font: inherit; padding: .38rem .64rem; border-radius: .4rem; border: 1px solid #809aa6; }
++.filters button { background: #14536b; color: white; border-color: #14536b; cursor: pointer; }
++.filters select { background: #fff; color: #182b36; max-width: 100%; }
++.filters .refresh-toggle { margin-inline-start: auto; font-size: .88rem; font-weight: 500; }
++a { color: #14536b; text-underline-offset: .2em; }
++:focus-visible { outline: 3px solid #155f8a; outline-offset: 3px; }
++.layout { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); gap: 1.3rem; align-items: start; }
++.list section + section { margin-top: 1.55rem; }
++.product, .empty, .map { background: #fbfeff; border: 1px solid #bdced6; border-radius: .75rem; padding: 1rem 1.1rem; }
++.product { margin-bottom: .65rem; border-left: .27rem solid #557b8c; }
++.product.extreme, .product.severe { border-left-color: #ac4a36; }
++.product.moderate { border-left-color: #af652b; }
++.product-heading { display: flex; align-items: baseline; justify-content: space-between; gap: .35rem 1rem; flex-wrap: wrap; }
++.product-heading span { color: #395966; font-size: .84rem; font-weight: 700; }
++.product-times { margin: .75rem 0; }
++.metadata, .coverage, .map p { font-size: .88rem; color: #415864; }
++.provider-text { white-space: pre-wrap; overflow-wrap: anywhere; margin: .65rem 0; }
++summary { cursor: pointer; color: #14536b; width: fit-content; font-weight: 650; }
++.map svg { display: block; width: 100%; background: #e9f1f4; border: 1px solid #d1dfe5; border-radius: .5rem; margin-bottom: .55rem; overflow: hidden; }
++.map-key { display: flex; flex-wrap: wrap; gap: .4rem 1rem; padding: 0; list-style: none; font-size: .82rem; }
++.map-key span { display: inline-block; width: .85rem; height: .75rem; margin-right: .35rem; border: 1px solid; }
++.county-key { background: #d2e4eb; color: #356d85; }
++.alert-key { background: #dba488; color: #9a431f; }
++.map path { fill-rule: evenodd; }
++.outline { fill: #d2e4eb; stroke: #356d85; stroke-width: 2; }
++.alert-area { fill: #c75b30; fill-opacity: .43; stroke: #9a431f; stroke-width: 2; }
++@media (max-width: 52rem) {
++  .layout, .source { grid-template-columns: minmax(0, 1fr); }
++}
++@media (max-width: 30rem) {
++  main { padding-top: 1.4rem; }
++  .filters .refresh-toggle { margin-inline-start: 0; }
++}
+diff --git a/src/ares_wxbot/dashboard_assets/dashboard.js b/src/ares_wxbot/dashboard_assets/dashboard.js
+new file mode 100644
+index 0000000000000000000000000000000000000000..83ff083c4293ee109189ef6e5ebe62494d78c11d
+--- /dev/null
++++ b/src/ares_wxbot/dashboard_assets/dashboard.js
+@@ -0,0 +1,43 @@
++"use strict";
++
++const toggle = document.querySelector("#refresh");
++toggle.closest("label").hidden = false;
++
++async function refreshDashboard() {
++  if (!toggle.checked || document.hidden) {
++    return;
++  }
++  try {
++    const response = await fetch(window.location.href, { cache: "no-store" });
++    if (!response.ok) {
++      throw new Error("Dashboard fetch failed");
++    }
++    const updated = new DOMParser().parseFromString(await response.text(), "text/html");
++    const source = document.querySelector("#source");
++    source.replaceWith(updated.querySelector("#source"));
++    const products = document.querySelector("#products");
++    const next = updated.querySelector("#products");
++    const open = [...products.querySelectorAll("details[open]")];
++    for (const message of open) {
++      const replacement = next.querySelector("#" + CSS.escape(message.id));
++      if (replacement) {
++        replacement.open = true;
++      }
++    }
++    const focused = products.contains(document.activeElement) ? document.activeElement : null;
++    const focusedMessage = focused?.closest("details");
++    products.replaceWith(next);
++    if (focusedMessage) {
++      const element = focused.matches("a") ? " a" : " summary";
++      const replacement = next.querySelector("#" + CSS.escape(focusedMessage.id) + element);
++      (replacement ?? document.querySelector("#manual-refresh")).focus({ preventScroll: true });
++    }
++  } catch {
++    const source = document.querySelector("#source");
++    source.classList.add("unavailable");
++    source.querySelector("h2 span").textContent = "Refresh failed";
++    source.querySelector("p").textContent = "The page could not refresh. Product and feed times below are from the last displayed view.";
++  }
++}
++
++window.setInterval(refreshDashboard, 30_000);
+diff --git a/src/ares_wxbot/dashboard_assets/warren-county.geojson b/src/ares_wxbot/dashboard_assets/warren-county.geojson
+new file mode 100644
+index 0000000000000000000000000000000000000000..e92f14bf42580d24bd9f22cb94cc82102dd20b73
+--- /dev/null
++++ b/src/ares_wxbot/dashboard_assets/warren-county.geojson
+@@ -0,0 +1 @@
++{"type":"FeatureCollection","features":[{"type":"Feature","geometry":{"type":"Polygon","coordinates":[[[-86.62372,37.17596],[-86.61332,37.16548],[-86.61302,37.15411],[-86.61898,37.14816],[-86.61682,37.14672],[-86.67446,36.99977],[-86.58329,36.83028],[-86.40052,36.80723],[-86.40577,36.77619],[-86.26327,36.87324],[-86.26551,36.87549],[-86.26266,36.88442],[-86.26888,36.88749],[-86.26689,36.89318],[-86.25214,36.89157],[-86.24867,36.89694],[-86.24041,36.89433],[-86.23971,36.89906],[-86.23475,36.89812],[-86.23546,36.90696],[-86.22936,36.90713],[-86.22631,36.91263],[-86.21972,36.91136],[-86.21583,36.90479],[-86.21216,36.90402],[-86.20326,36.91347],[-86.20867,36.91994],[-86.20998,36.92812],[-86.20142,36.93532],[-86.18903,36.92168],[-86.18024,36.92516],[-86.17105,36.93469],[-86.16674,36.93402],[-86.11351,37.06107],[-86.19225,37.0767],[-86.21861,37.10403],[-86.24181,37.097],[-86.25649,37.08559],[-86.28175,37.0806],[-86.39917,37.1699],[-86.41091,37.16596],[-86.41046,37.15211],[-86.44021,37.16661],[-86.4442,37.16316],[-86.4443,37.15403],[-86.45497,37.15031],[-86.46654,37.15268],[-86.4697,37.16299],[-86.48412,37.17773],[-86.48484,37.18232],[-86.49229,37.18497],[-86.49579,37.19061],[-86.50587,37.18615],[-86.51884,37.18599],[-86.5282,37.17659],[-86.53427,37.1823],[-86.54104,37.17601],[-86.55573,37.17713],[-86.56385,37.18079],[-86.56332,37.18727],[-86.57424,37.18385],[-86.57998,37.18578],[-86.58203,37.18063],[-86.58869,37.17887],[-86.59505,37.18508],[-86.60662,37.18522],[-86.61265,37.18029],[-86.61816,37.18391],[-86.62338,37.18105],[-86.62372,37.17596]]]},"properties":{"GEOID":"21227","NAME":"Warren County"}}]}
+\ No newline at end of file
+diff --git a/src/ares_wxbot/geometry.py b/src/ares_wxbot/geometry.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..539f2847cd8ef1c7d205b69157846f9d6c4b17e3
+--- /dev/null
++++ b/src/ares_wxbot/geometry.py
+@@ -0,0 +1,137 @@
++"""Offline county overlays for regional WGS84 alert polygons."""
++from dataclasses import dataclass
++import json
++from math import cos, radians
++from pathlib import Path
++import re
++
++from .nws import polygon
++
++ASSETS = Path(__file__).with_name("dashboard_assets")
++BOUNDARY_DATA = ASSETS / "warren-county.geojson"
++MAX_BOUNDARY_BYTES = 8 * 1024 * 1024
++
++
++@dataclass(frozen=True)
++class Boundary:
++    name: str
++    polygons: list
++
++
++def parts(geometry):
++    if geometry is None:
++        return []
++    return [geometry["coordinates"]] if geometry["type"] == "Polygon" else geometry["coordinates"]
++
++
++def load_boundaries(path, counties):
++    with path.open("rb") as stream:
++        data = stream.read(MAX_BOUNDARY_BYTES + 1)
++    if len(data) > MAX_BOUNDARY_BYTES:
++        raise ValueError("County boundary file exceeds 8 MiB.")
++    collection = json.loads(data)
++    if (not isinstance(collection, dict) or collection.get("type") != "FeatureCollection"
++            or not isinstance(collection.get("features"), list)):
++        raise ValueError("County boundaries must be a GeoJSON FeatureCollection.")
++    result = {}
++    for feature in collection["features"]:
++        if not isinstance(feature, dict) or not isinstance(feature.get("properties"), dict):
++            raise ValueError("Each boundary requires GeoJSON properties.")
++        properties = feature["properties"]
++        county = properties.get("GEOID")
++        if not isinstance(county, str) or re.fullmatch(r"[0-9]{5}", county) is None:
++            raise ValueError("Each boundary needs a five-digit GEOID string.")
++        if county not in counties:
++            continue
++        name = properties.get("NAME")
++        geometry = polygon(feature.get("geometry"))
++        if not isinstance(name, str) or not name.strip() or geometry is None or county in result:
++            raise ValueError("Each county requires one named Polygon or MultiPolygon boundary.")
++        result[county] = Boundary(name, parts(geometry))
++    return result
++
++
++def bounds(points):
++    xs, ys = zip(*points)
++    return min(xs), min(ys), max(xs), max(ys)
++
++
++def boxes_overlap(left, right):
++    return (left[0] <= right[2] and right[0] <= left[2]
++            and left[1] <= right[3] and right[1] <= left[3])
++
++
++def cross(a, b, p):
++    return (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0])
++
++
++def on_segment(a, b, p):
++    return abs(cross(a, b, p)) <= 1e-12 and boxes_overlap(bounds((a, b)), (*p, *p))
++
++
++def segments_overlap(a, b, c, d):
++    if not boxes_overlap(bounds((a, b)), bounds((c, d))):
++        return False
++    ab_c, ab_d = cross(a, b, c), cross(a, b, d)
++    cd_a, cd_b = cross(c, d, a), cross(c, d, b)
++    return ((ab_c * ab_d < 0 and cd_a * cd_b < 0)
++            or on_segment(a, b, c) or on_segment(a, b, d)
++            or on_segment(c, d, a) or on_segment(c, d, b))
++
++
++def in_ring(point, ring):
++    inside = False
++    x, y = point
++    for a, b in zip(ring, ring[1:]):
++        if (a[1] > y) != (b[1] > y) and x < (b[0] - a[0]) * (y - a[1]) / (b[1] - a[1]) + a[0]:
++            inside = not inside
++    return inside
++
++
++def in_polygon(point, rings):
++    return in_ring(point, rings[0]) and not any(in_ring(point, hole) for hole in rings[1:])
++
++
++def polygons_overlap(left, right):
++    if not boxes_overlap(bounds(left[0]), bounds(right[0])):
++        return False
++    if in_polygon(left[0][0], right) or in_polygon(right[0][0], left):
++        return True
++    for left_ring in left:
++        for right_ring in right:
++            if not boxes_overlap(bounds(left_ring), bounds(right_ring)):
++                continue
++            if any(segments_overlap(a, b, c, d)
++                   for a, b in zip(left_ring, left_ring[1:])
++                   for c, d in zip(right_ring, right_ring[1:])):
++                return True
++    return False
++
++
++def matching_counties(geometry, boundaries):
++    polygons = parts(geometry)
++    return {county for county, boundary in boundaries.items()
++            if any(polygons_overlap(left, right) for left in polygons for right in boundary.polygons)}
++
++
++def map_paths(boundaries, alert_geometries):
++    county_parts = [shape for boundary in boundaries for shape in boundary.polygons]
++    geometries = [parts(geometry) for geometry in alert_geometries if geometry is not None]
++    frame = county_parts or [shape for geometry in geometries for shape in geometry]
++    if not frame:
++        return None
++    west, south, east, north = bounds([point for shape in frame for point in shape[0]])
++    factor = max(0.01, cos(radians((north + south) / 2)))
++    width, height = (east - west) * factor, north - south
++    scale = min(520 / max(width, 0.001), 310 / max(height, 0.001))
++    origin_x, origin_y = (600 - width * scale) / 2, (360 - height * scale) / 2
++
++    def paths(shapes):
++        rings = [ring for shape in shapes for ring in shape]
++        return " ".join(
++            "M " + " L ".join(f"{origin_x + (x - west) * factor * scale:.2f},"
++                               f"{origin_y + (north - y) * scale:.2f}" for x, y in ring) + " Z"
++            for ring in rings
++        )
++
++    return [paths(boundary.polygons) for boundary in boundaries], [paths(geometry) for geometry in geometries]
+diff --git a/tests/fixtures/README.md b/tests/fixtures/README.md
+index 9fef22a84e91c64be066f429c5bcc073006443bc..ab3f3e98bcf966088b7bb26ca7d7ea5bc9ed7933 100644
+--- a/tests/fixtures/README.md
++++ b/tests/fixtures/README.md
+@@ -5,3 +5,5 @@
+ A replay is a JSON array of steps ordered by ISO timestamps in `at`. A `poll` step supplies a complete GeoJSON FeatureCollection in `snapshot`. A `failure` step supplies simulated diagnostics in `detail`. A `tick` advances the clock while preserving the previous poll result. The CLI keeps the last success and alert state in SQLite between commands.
+ 
+ The existing [shared examples](../../shared/examples/) cover wire compatibility. Real-looking input in this harness remains exercise data.
++
++Use `dashboard-preview.json` for an exercise dashboard with a polygon-based warning and a county-coded advisory without a polygon.
+diff --git a/tests/fixtures/dashboard-preview.json b/tests/fixtures/dashboard-preview.json
+new file mode 100644
+index 0000000000000000000000000000000000000000..881245fc66c2e58aa7b4b61daf5a7095bfff34d2
+--- /dev/null
++++ b/tests/fixtures/dashboard-preview.json
+@@ -0,0 +1,77 @@
++[
++  {
++    "at": "2026-12-16T19:01:00Z",
++    "kind": "poll",
++    "snapshot": {
++      "type": "FeatureCollection",
++      "features": [
++        {
++          "type": "Feature",
++          "geometry": {
++            "type": "Polygon",
++            "coordinates": [
++              [
++                [
++                  -86.58,
++                  36.86
++                ],
++                [
++                  -86.35,
++                  36.86
++                ],
++                [
++                  -86.28,
++                  37.01
++                ],
++                [
++                  -86.52,
++                  37.06
++                ],
++                [
++                  -86.58,
++                  36.86
++                ]
++              ]
++            ]
++          },
++          "properties": {
++            "id": "EXERCISE-MAP-1",
++            "sent": "2026-12-16T19:00:00Z",
++            "effective": "2026-12-16T19:00:00Z",
++            "expires": "2026-12-16T19:30:00Z",
++            "messageType": "Alert",
++            "status": "Exercise",
++            "event": "Severe Thunderstorm Warning",
++            "severity": "Severe",
++            "description": "EXERCISE ONLY. This fictional warning demonstrates an alert polygon across part of Warren County.",
++            "references": [],
++            "geocode": {
++              "SAME": []
++            }
++          }
++        },
++        {
++          "type": "Feature",
++          "geometry": null,
++          "properties": {
++            "id": "EXERCISE-MAP-2",
++            "sent": "2026-12-16T19:00:00Z",
++            "effective": "2026-12-16T19:00:00Z",
++            "expires": "2026-12-16T19:30:00Z",
++            "messageType": "Alert",
++            "status": "Exercise",
++            "event": "Winter Weather Advisory",
++            "severity": "Moderate",
++            "description": "EXERCISE ONLY. This fictional advisory uses county codes and has no polygon.",
++            "references": [],
++            "geocode": {
++              "SAME": [
++                "021227"
++              ]
++            }
++          }
++        }
++      ]
++    }
++  }
++]
+diff --git a/tests/test_dashboard.py b/tests/test_dashboard.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..cf9b8c0259d4d5db28df0cac23008b7884810ede
+--- /dev/null
++++ b/tests/test_dashboard.py
+@@ -0,0 +1,199 @@
++"""Exercise dashboard rendering, county selection and stale feed behavior."""
++from copy import deepcopy
++from datetime import datetime, timedelta, timezone
++from http.client import HTTPConnection
++import json
++import os
++from pathlib import Path
++import sqlite3
++import subprocess
++import sys
++import tempfile
++import unittest
++from urllib.parse import urlsplit
++
++from ares_wxbot.collector import apply_step, database
++from ares_wxbot.config import load_settings
++from ares_wxbot.geometry import BOUNDARY_DATA, load_boundaries, matching_counties
++from ares_wxbot.live import Poll
++from ares_wxbot.nws import utc
++
++ROOT = Path(__file__).resolve().parents[1]
++FIXTURE = ROOT / "tests" / "fixtures" / "dashboard-preview.json"
++START = utc("2026-12-16T19:01:00Z")
++
++
++class DashboardTest(unittest.TestCase):
++    def setUp(self):
++        temp = tempfile.TemporaryDirectory()
++        self.addCleanup(temp.cleanup)
++        self.work = Path(temp.name)
++        self.db = self.work / "wx.sqlite3"
++        self.config = self.work / "config.yaml"
++        self.config.write_text((ROOT / "config.example.yaml").read_text())
++        self.preview = json.loads(FIXTURE.read_text())[0]["snapshot"]
++
++    def run_dashboard(self):
++        command = [sys.executable, "-m", "ares_wxbot", "--config", str(self.config),
++                   "--db", str(self.db), "dashboard", "--port", "0"]
++        process = subprocess.Popen(command, cwd=ROOT, text=True, stdout=subprocess.PIPE,
++                                   stderr=subprocess.PIPE, env={**os.environ, "PYTHONPATH": str(ROOT / "src")})
++        self.addCleanup(self.close_dashboard, process)
++        line = process.stdout.readline()
++        if not line:
++            self.fail(process.stderr.read())
++        self.port = urlsplit(line.strip().split()[-1]).port
++
++    @staticmethod
++    def close_dashboard(process):
++        if process.poll() is None:
++            process.terminate()
++        process.communicate(timeout=5)
++
++    def get(self, path="/", *headers):
++        connection = HTTPConnection("127.0.0.1", self.port, timeout=5)
++        try:
++            connection.request("GET", path, headers=dict(headers))
++            response = connection.getresponse()
++            return response.status, dict(response.getheaders()), response.read().decode()
++        finally:
++            connection.close()
++
++    def test_exercise_dashboard_geometry_county_filter_and_private_routes(self):
++        self.config.write_text(self.config.read_text().replace(
++            'county_fips: ["21227"]', 'county_fips: ["21227", "21213"]'))
++        other = deepcopy(self.preview["features"][1])
++        other["properties"].update(id="SIMPSON", event="Simpson exercise advisory",
++                                   geocode={"SAME": ["021213"]})
++        other["properties"]["description"] = "EXERCISE ONLY. <script>Test marker</script>"
++        self.preview["features"].append(other)
++        settings = load_settings(self.config)
++        with database(self.db, settings, write=True) as db:
++            apply_step(db, settings, START, "poll", self.preview)
++        before = self.db.read_bytes()
++        self.run_dashboard()
++        code, headers, result = self.get()
++        self.assertEqual(code, 200)
++        self.assertEqual(headers["Cache-Control"], "no-store")
++        self.assertIn("frame-ancestors 'none'", headers["Content-Security-Policy"])
++        self.assertIn("Exercise data", result)
++        self.assertIn("Simpson exercise advisory", result)
++        self.assertIn("&lt;script&gt;Test marker&lt;/script&gt;", result)
++        self.assertNotIn("<script>Test marker", result)
++
++        code, _, result = self.get("/?county=21227")
++        self.assertEqual(code, 200)
++        self.assertNotIn("Simpson exercise advisory", result)
++        self.assertIn("Current products (2)", result)
++        self.assertIn("Polygon intersects county", result)
++        self.assertIn("Provider county codes · No polygon supplied", result)
++        self.assertIn("1 current alert polygon", result)
++        self.assertIn("aria-labelledby=\"map-title map-summary\"", result)
++        self.assertIn('<time datetime="2026-12-16T19:00:00.000000Z">Dec 16, 2026 13:00 CST</time>', result)
++        self.assertIn('value="21227" selected', result)
++        _, _, simpson = self.get("/?county=21213")
++        self.assertIn("Simpson exercise advisory", simpson)
++        self.assertNotIn("Severe Thunderstorm Warning", simpson)
++        self.assertEqual(self.get("/?county=00000")[0], 400)
++        self.assertEqual(self.get("/", ("Host", "example.test"))[0], 400)
++        self.assertEqual(self.get("/dashboard.css")[0], 200)
++        self.assertEqual(self.get("/events")[0], 404)
++        self.assertEqual(self.db.read_bytes(), before)
++
++    def test_stale_cache_then_expiry(self):
++        settings = load_settings(self.config)
++        with database(self.db, settings, write=True) as db:
++            apply_step(db, settings, START, "poll", self.preview)
++            apply_step(db, settings, utc("2026-12-16T19:03:00Z"), "failure", "Exercise timeout")
++        self.run_dashboard()
++        self.assertIn("Degraded", self.get()[2])
++        with database(self.db, settings, write=True) as db:
++            apply_step(db, settings, utc("2026-12-16T19:06:00Z"), "tick")
++        _, _, result = self.get()
++        self.assertIn("Stale", result)
++        self.assertIn("Current products (2)", result)
++        self.assertIn("Exercise timeout", result)
++        with database(self.db, settings, write=True) as db:
++            apply_step(db, settings, utc("2026-12-16T19:30:00Z"), "tick")
++        result = self.get()[2]
++        self.assertIn("Stale", result)
++        self.assertIn("Current products (0)", result)
++        self.assertIn("Recent expired or canceled products", result)
++        self.assertIn("Expired product", result)
++        self.assertNotIn('class="alert-area"', result)
++        with sqlite3.connect(self.db) as db:
++            self.assertEqual(db.execute("SELECT COUNT(*) FROM alerts WHERE state = 'expired'").fetchone()[0], 1)
++
++    def test_polygon_only_issue_is_removed_after_referenced_cancellation(self):
++        settings = load_settings(self.config)
++        issue = self.preview["features"][0]
++        cancellation = deepcopy(issue)
++        cancellation.update(geometry=None)
++        sent = utc("2026-12-16T19:05:00Z")
++        cancellation["properties"].update(
++            id="EXERCISE-CANCEL", messageType="Cancel", sent=sent, effective=sent,
++            references=[{"identifier": issue["properties"]["id"]}],
++        )
++        with database(self.db, settings, write=True) as db:
++            apply_step(db, settings, START, "poll", self.preview)
++        self.run_dashboard()
++        self.assertIn("Current products (2)", self.get("/?county=21227")[2])
++        with database(self.db, settings, write=True) as db:
++            snapshot = {"type": "FeatureCollection", "features": [cancellation]}
++            apply_step(db, settings, sent, "poll", snapshot)
++        result = self.get("/?county=21227")[2]
++        self.assertIn("Current products (1)", result)
++        self.assertIn("County from linked alert", result)
++        self.assertIn("Canceled", result)
++        self.assertNotIn('class="alert-area"', result)
++
++    def test_live_view_uses_wall_clock_and_cached_product_display(self):
++        options = self.config.read_text().replace("exercise_mode: true", "exercise_mode: false")
++        options = options.replace("live_fetch_enabled: false", "live_fetch_enabled: true")
++        self.config.write_text(options.replace("REPLACE_WITH_OPERATOR_CONTACT", "(WxBot Test, ops@localhost.test)"))
++        settings = load_settings(self.config)
++        now = datetime.now(timezone.utc)
++        current = utc(now.isoformat())
++        expires = utc((now + timedelta(minutes=20)).isoformat())
++        feature = self.preview["features"][0]
++        feature["properties"].update(status="Actual", messageType="Update",
++                                     references=[{"identifier": "missing-parent"}],
++                                     sent=current, effective=current, expires=expires)
++        collection = {"type": "FeatureCollection", "features": [feature]}
++        with database(self.db, settings, write=True) as db:
++            data = Poll(collection, collection, current, False)
++            apply_step(db, settings, current, "live_poll", data)
++        self.run_dashboard()
++        result = self.get()[2]
++        self.assertIn('src="/dashboard.js"', result)
++        self.assertIn("NWS active feed", result)
++        self.assertIn("Earlier product unavailable", result)
++        self.assertIn("Open NWS product", result)
++        self.assertIn("Current products (1)", result)
++        old = utc("2001-01-01T00:00:00Z")
++        with database(self.db, settings, write=True) as db:
++            db.execute("UPDATE feed SET succeeded = ?, clock = ?", (old, old))
++            row = db.execute("SELECT id, envelope FROM revisions").fetchone()
++            payload = json.loads(row["envelope"])
++            payload["payload"]["expires_at"] = utc("2001-01-01T00:20:00Z")
++            db.execute("UPDATE revisions SET envelope = ? WHERE id = ?", (json.dumps(payload), row["id"]))
++        result = self.get()[2]
++        self.assertIn("Stale", result)
++        self.assertIn("Current products (0)", result)
++        self.assertIn("Expired product", result)
++
++    def test_map_crossing_containment_holes_and_disjoint_cases(self):
++        boundaries = load_boundaries(BOUNDARY_DATA, ("21227",))
++        self.assertEqual(matching_counties(self.preview["features"][0]["geometry"], boundaries), {"21227"})
++        outside = {"type": "Polygon", "coordinates": [[[-87.2, 36.8], [-87.1, 36.8],
++                                                       [-87.1, 36.9], [-87.2, 36.8]]]}
++        self.assertEqual(matching_counties(outside, boundaries), set())
++        exterior = [[-88, 36], [-85, 36], [-85, 38], [-88, 38], [-88, 36]]
++        hole = [[-87, 36.5], [-86, 36.5], [-86, 37.5], [-87, 37.5], [-87, 36.5]]
++        self.assertEqual(matching_counties({"type": "Polygon", "coordinates": [exterior]}, boundaries), {"21227"})
++        self.assertEqual(matching_counties({"type": "Polygon", "coordinates": [exterior, hole]}, boundaries), set())
++        self.assertEqual(matching_counties(None, boundaries), set())
++
++
++if __name__ == "__main__":
++    unittest.main()

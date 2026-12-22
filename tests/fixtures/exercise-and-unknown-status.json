@@ -1,0 +1,62 @@
+[
+  {
+    "at": "2026-12-16T19:00:00Z",
+    "kind": "poll",
+    "snapshot": {
+      "type": "FeatureCollection",
+      "features": [
+        {
+          "type": "Feature",
+          "geometry": null,
+          "properties": {
+            "id": "EXERCISE-C1",
+            "sent": "2026-12-16T19:00:00Z",
+            "effective": "2026-12-16T19:00:00Z",
+            "expires": "2026-12-16T19:30:00Z",
+            "messageType": "Alert",
+            "status": "Test",
+            "event": "Severe Thunderstorm Warning",
+            "severity": "Severe",
+            "description": "EXERCISE ONLY. Fictional provider message C1.",
+            "references": [],
+            "geocode": {
+              "SAME": [
+                "021227"
+              ]
+            }
+          }
+        }
+      ]
+    }
+  },
+  {
+    "at": "2026-12-16T19:01:00Z",
+    "kind": "poll",
+    "snapshot": {
+      "type": "FeatureCollection",
+      "features": [
+        {
+          "type": "Feature",
+          "geometry": null,
+          "properties": {
+            "id": "EXERCISE-C2",
+            "sent": "2026-12-16T19:01:00Z",
+            "effective": "2026-12-16T19:01:00Z",
+            "expires": "2026-12-16T19:30:00Z",
+            "messageType": "Alert",
+            "status": "Unrecognized fixture status",
+            "event": "Severe Thunderstorm Warning",
+            "severity": "Severe",
+            "description": "EXERCISE ONLY. Fictional provider message C2.",
+            "references": [],
+            "geocode": {
+              "SAME": [
+                "021227"
+              ]
+            }
+          }
+        }
+      ]
+    }
+  }
+]

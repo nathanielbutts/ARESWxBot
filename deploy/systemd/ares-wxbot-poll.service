@@ -1,0 +1,17 @@
+[Unit]
+Description=ARESWxBot live NWS poller
+StartLimitIntervalSec=300
+StartLimitBurst=6
+
+[Service]
+Type=exec
+WorkingDirectory=%h/bin/ARESWxBot
+Environment=PYTHONPATH=src
+ExecStart=%h/bin/ARESWxBot/.venv/bin/python -B -m ares_wxbot --config config.local.yaml poll
+UMask=0077
+NoNewPrivileges=yes
+Restart=on-failure
+RestartSec=15s
+
+[Install]
+WantedBy=default.target

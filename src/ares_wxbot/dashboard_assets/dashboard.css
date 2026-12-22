@@ -1,0 +1,101 @@
+:root {
+  color-scheme: light;
+  color: #182b36;
+  background: #edf3f5;
+  font: 1rem/1.5 system-ui, sans-serif;
+}
+* { box-sizing: border-box; }
+body { margin: 0; }
+main { max-width: 83rem; margin: 0 auto; padding: 2.5rem clamp(1rem, 4vw, 4.25rem) 4rem; }
+header { position: relative; border-bottom: 1px solid #9fb5c0; padding: .25rem 0 1.4rem; }
+.brand { margin: 0 0 .85rem; color: #275a6f; font-weight: 750; letter-spacing: .1em; }
+h1 { margin: 0; font-size: clamp(2rem, 5vw, 3.4rem); letter-spacing: -.05em; line-height: 1.12; }
+h2 { font-size: 1.15rem; margin: 0 0 .65rem; }
+h3 { font-size: 1.04rem; margin: 0; }
+p { margin: .25rem 0 .65rem; }
+.area-name { color: #415864; margin: .55rem 0 0; }
+.mode { color: #123e51; background: #d8e8ee; border-radius: 2rem; padding: .28rem .65rem; font-size: .83rem; font-weight: 700; }
+header .mode { position: absolute; top: .25rem; right: 0; }
+.source { display: grid; grid-template-columns: 1fr 1.25fr; gap: 1rem 2rem; padding: 1.25rem 1.4rem; margin: 1.3rem 0; border: 1px solid #acbfc7; border-left: .32rem solid #327772; background: #f8fcfc; border-radius: .75rem; }
+.source.stale, .source.degraded, .source.unavailable { border-left-color: #a94c1b; background: #fff7ec; }
+.source h2 span { margin-left: .25rem; font-size: .85rem; color: #1b625d; }
+.source.stale h2 span, .source.degraded h2 span, .source.unavailable h2 span { color: #8a3414; }
+.source p { margin-bottom: 0; }
+.source-note { overflow-wrap: anywhere; }
+dl { margin: 0; display: flex; gap: .45rem 1rem; flex-wrap: wrap; }
+dt { color: #475f6a; font-size: .78rem; font-weight: 650; }
+dd { margin: 0; font-size: .88rem; font-variant-numeric: tabular-nums; }
+.source dl { align-content: center; }
+.filters { display: flex; align-items: center; flex-wrap: wrap; gap: .65rem; margin: 1.25rem 0; }
+.filters label { font-weight: 650; }
+.filters button, .filters select { font: inherit; padding: .38rem .64rem; border-radius: .4rem; border: 1px solid #809aa6; }
+.filters button { background: #14536b; color: white; border-color: #14536b; cursor: pointer; }
+.filters select { background: #fff; color: #182b36; max-width: 100%; }
+.filters .refresh-toggle { margin-inline-start: auto; font-size: .88rem; font-weight: 500; }
+a { color: #14536b; text-underline-offset: .2em; }
+:focus-visible { outline: 3px solid #155f8a; outline-offset: 3px; }
+.layout { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); gap: 1.3rem; align-items: start; }
+.list section + section { margin-top: 1.55rem; }
+.product, .empty, .map { background: #fbfeff; border: 1px solid #bdced6; border-radius: .75rem; padding: 1rem 1.1rem; }
+.product { margin-bottom: .65rem; border-left: .27rem solid #557b8c; }
+.product.extreme, .product.severe { border-left-color: #ac4a36; }
+.product.moderate { border-left-color: #af652b; }
+.product-heading { display: flex; align-items: baseline; justify-content: space-between; gap: .35rem 1rem; flex-wrap: wrap; }
+.product-heading span { color: #395966; font-size: .84rem; font-weight: 700; }
+.product-times { margin: .75rem 0; }
+.metadata, .coverage, .map p { font-size: .88rem; color: #415864; }
+.provider-text { white-space: pre-wrap; overflow-wrap: anywhere; margin: .65rem 0; }
+summary { cursor: pointer; color: #14536b; width: fit-content; font-weight: 650; }
+.map svg { display: block; width: 100%; background: #e9f1f4; border: 1px solid #d1dfe5; border-radius: .5rem; margin-bottom: .55rem; overflow: hidden; }
+.map-key { display: flex; flex-wrap: wrap; gap: .4rem 1rem; padding: 0; list-style: none; font-size: .82rem; }
+.map-key span { display: inline-block; width: .85rem; height: .75rem; margin-right: .35rem; border: 1px solid; }
+.county-key { background: #d2e4eb; color: #356d85; }
+.alert-key { background: #dba488; color: #9a431f; }
+.map path { fill-rule: evenodd; }
+.outline { fill: #d2e4eb; stroke: #356d85; stroke-width: 2; }
+.alert-area { fill: #c75b30; fill-opacity: .43; stroke: #9a431f; stroke-width: 2; }
+@media (max-width: 52rem) {
+  .layout, .source { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 30rem) {
+  main { padding-top: 1.4rem; }
+  .filters .refresh-toggle { margin-inline-start: 0; }
+}
+
+.weather-side { display: grid; gap: 1rem; }
+.supplement-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr)); gap: 1rem; margin-top: 1rem; align-items: start; }
+.supplement { background: #fbfeff; border: 1px solid #bdced6; border-radius: .75rem; padding: 1rem 1.1rem; }
+.supplement h2 { margin: 0; }
+.supplement.stale, .supplement.degraded, .supplement.unavailable { border-top: .25rem solid #a94c1b; }
+.supplement.stale .product-heading span, .supplement.degraded .product-heading span,
+.supplement.unavailable .product-heading span { color: #8a3414; }
+.supplement .metadata { overflow-wrap: anywhere; }
+.provider-error { margin-top: .65rem; }
+.radar-picture { aspect-ratio: 640 / 440; position: relative; border: 1px solid #b1c8d3; border-radius: .5rem; overflow: hidden; margin-bottom: .6rem; background: #e9f1f4; }
+.radar-picture img { position: absolute; inset: 0; z-index: 1; width: 100%; height: auto; display: block; }
+.radar-picture svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.radar-top { z-index: 2; }
+.radar-top path { fill: none; stroke-width: 1.7; vector-effect: non-scaling-stroke; filter: drop-shadow(0 0 1px #fff); }
+.radar-base path { fill: none; }
+.radar-base .base-water { fill: #a4d0de; fill-rule: evenodd; }
+.base-rivers { stroke: #79b6cd; stroke-width: 1.35; }
+.base-roads { stroke: #9aa8a9; stroke-width: 1.1; }
+.base-interstates { stroke: #647e84; stroke-width: 1.9; }
+.place-dot { fill: #183c4a; stroke: #fff; stroke-width: 1; }
+.base-place { fill: #173d4c; paint-order: stroke; stroke: #fcffff; stroke-width: 3px; font-size: 14px; font-weight: 650; }
+.place-primary { font-size: 17px; font-weight: 750; }
+.radar-county { stroke: #236486; }
+.radar-alert { stroke: #a8401b; }
+.metric-grid { margin: .65rem 0; display: grid; grid-template-columns: 1fr 1fr; gap: .6rem .85rem; }
+.metric-grid dd { font-size: 1rem; font-weight: 650; }
+.metric-grid small { color: #415864; font-weight: 400; display: block; }
+.outlook-category { font-weight: 700; }
+
+.obs-page { color-scheme: dark; background: transparent; color: #f3f8fa; }
+.obs-page main { margin: 0; padding: 1rem; max-width: 78rem; }
+.obs-page header { background: #143747; border: 0; padding: 1rem 1.25rem; border-radius: .55rem; }
+.obs-page .brand { color: #a7d2e0; margin-bottom: .35rem; }
+.obs-page h1 { font-size: clamp(1.7rem, 4vw, 3rem); }
+.obs-card, .obs-page main > p { background: #193747; padding: 1rem 1.25rem; border-radius: .55rem; margin-top: .65rem; }
+.obs-card h2 { font-size: 1.4rem; color: #ffe2b7; }
+.obs-card p { color: #c3dbe3; }

@@ -1,0 +1,77 @@
+[
+  {
+    "at": "2026-12-16T19:01:00Z",
+    "kind": "poll",
+    "snapshot": {
+      "type": "FeatureCollection",
+      "features": [
+        {
+          "type": "Feature",
+          "geometry": {
+            "type": "Polygon",
+            "coordinates": [
+              [
+                [
+                  -86.58,
+                  36.86
+                ],
+                [
+                  -86.35,
+                  36.86
+                ],
+                [
+                  -86.28,
+                  37.01
+                ],
+                [
+                  -86.52,
+                  37.06
+                ],
+                [
+                  -86.58,
+                  36.86
+                ]
+              ]
+            ]
+          },
+          "properties": {
+            "id": "EXERCISE-MAP-1",
+            "sent": "2026-12-16T19:00:00Z",
+            "effective": "2026-12-16T19:00:00Z",
+            "expires": "2026-12-16T19:30:00Z",
+            "messageType": "Alert",
+            "status": "Exercise",
+            "event": "Severe Thunderstorm Warning",
+            "severity": "Severe",
+            "description": "EXERCISE ONLY. This fictional warning demonstrates an alert polygon across part of Warren County.",
+            "references": [],
+            "geocode": {
+              "SAME": []
+            }
+          }
+        },
+        {
+          "type": "Feature",
+          "geometry": null,
+          "properties": {
+            "id": "EXERCISE-MAP-2",
+            "sent": "2026-12-16T19:00:00Z",
+            "effective": "2026-12-16T19:00:00Z",
+            "expires": "2026-12-16T19:30:00Z",
+            "messageType": "Alert",
+            "status": "Exercise",
+            "event": "Winter Weather Advisory",
+            "severity": "Moderate",
+            "description": "EXERCISE ONLY. This fictional advisory uses county codes and has no polygon.",
+            "references": [],
+            "geocode": {
+              "SAME": [
+                "021227"
+              ]
+            }
+          }
+        }
+      ]
+    }
+  }
+]
